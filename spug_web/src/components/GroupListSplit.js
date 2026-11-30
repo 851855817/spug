@@ -36,9 +36,9 @@ export default function GroupListSplit({preference, sidebar, children, className
     if (observer) observer.observe(element);
     else window.addEventListener('resize', measure);
     return () => {
-      observer?.disconnect();
+      if (observer) observer.disconnect();
       window.removeEventListener('resize', measure);
-      cancelDrag.current?.();
+      if (cancelDrag.current) cancelDrag.current();
     };
   }, []);
 
