@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Col, Empty, Input, Modal, Row, Space, Tag, Typography, message } from 'antd';
+import { Button, Card, Empty, Input, Modal, Space, Tag, Typography, message } from 'antd';
+import GroupListSplit from 'components/GroupListSplit';
 import Table from 'components/ResizableTable';
 import { ExportOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { AuthDiv, Breadcrumb } from 'components';
@@ -160,11 +161,8 @@ export default function BaotaIndex() {
   return (
     <AuthDiv auth="baota.panel.view">
       <Breadcrumb><Breadcrumb.Item>首页</Breadcrumb.Item><Breadcrumb.Item>宝塔面板管理</Breadcrumb.Item></Breadcrumb>
-      <Row gutter={[12, 12]} className={styles.layout}>
-        <Col xs={24} lg={6}>
-          <Group groups={groups} selected={selected} onSelect={setSelected} onRefresh={refresh}/>
-        </Col>
-        <Col xs={24} lg={18}>
+      <GroupListSplit preference="baota" className={styles.layout}
+                      sidebar={<Group groups={groups} selected={selected} onSelect={setSelected} onRefresh={refresh}/>}>
           <Card title="宝塔面板列表" className={styles.panels}>
             <div className={styles.toolbar}>
               <Input.Search allowClear placeholder="搜索名称、地址或账户" value={search}
@@ -187,8 +185,7 @@ export default function BaotaIndex() {
             </ResourceMonitorProvider>
             <Typography.Text type="secondary">“打开”通过已保存的 API 一键登录宝塔主管理员；“登录页”用于手动登录。</Typography.Text>
           </Card>
-        </Col>
-      </Row>
+      </GroupListSplit>
       {record && <PanelForm record={record} groups={groups} selectedGroup={selected} onCancel={() => setRecord(null)}
                             onChecked={refresh} onSaved={() => { setRecord(null); refresh(); }}/ >}
     </AuthDiv>

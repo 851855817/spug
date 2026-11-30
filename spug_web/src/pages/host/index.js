@@ -5,9 +5,10 @@
  */
 import React, { useEffect } from 'react';
 import { observer } from 'mobx-react';
-import { Row, Col, Space } from 'antd';
+import { Space } from 'antd';
 import { CodeOutlined } from '@ant-design/icons';
 import { AuthDiv, Breadcrumb, AuthButton } from 'components';
+import GroupListSplit from 'components/GroupListSplit';
 import { t } from 'libs';
 import Group from './Group';
 import ComTable from './Table';
@@ -37,14 +38,9 @@ export default observer(function () {
         <Breadcrumb.Item>{t('主机管理')}</Breadcrumb.Item>
       </Breadcrumb>
 
-      <Row gutter={12}>
-        <Col span={6}>
-          <Group/>
-        </Col>
-        <Col span={18}>
-          <ComTable/>
-        </Col>
-      </Row>
+      <GroupListSplit preference="host" sidebar={<Group/>}>
+        <ComTable/>
+      </GroupListSplit>
 
       <Detail/>
       {store.formVisible && <ComForm/>}
