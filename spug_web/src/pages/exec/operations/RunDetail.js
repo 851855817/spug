@@ -22,6 +22,10 @@ function knownCheck(check, run) {return String(run?.version) === '1' && CHECK_KE
 function validPercent(value) {return Number.isFinite(value) && value >= 0 && value <= 100;}
 function checkLabel(check, run) {return (knownCheck(check, run) && SWITCH_LABELS[check.key]) || check.label || check.key;}
 function checkValue(check, run) {
+  if (run?.job === 'linux_security' && String(run.version) === '1' && check.key === 'clamav_match') {
+    if (check.value === true) return '发现特征匹配';
+    if (check.value === false) return '样本中未发现匹配';
+  }
   if (knownCheck(check, run)) {
     if (typeof check.value === 'boolean') {
       if (SWITCH_LABELS[check.key]) return check.value ? 'On（已开启）' : 'Off（已关闭）';

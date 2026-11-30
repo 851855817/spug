@@ -1,5 +1,8 @@
 """Versioned fixed probes. No user scripts, remote paths or template imports."""
+import inspect
 import shlex
+
+from . import linux_security
 
 
 PHP_VERSIONS = ('74', '80', '81', '82', '83', '84', '85')
@@ -32,6 +35,23 @@ SCHEMAS = {
         ('port_80_listening', 'TCP 80 监听', 'boolean', 'disabled'),
         ('port_443_listening', 'TCP 443 监听', 'boolean', 'disabled'),
     ),
+    'linux_security': (
+        ('temporary_executables', '临时目录可执行文件', 'count', 'nonzero'),
+        ('deleted_executables', '运行中已删除的程序', 'count', 'nonzero'),
+        ('additional_root_accounts', '额外 UID 0 账户', 'count', 'nonzero'),
+        ('world_writable_startup_files', '任意用户可写的启动配置', 'count', 'nonzero'),
+        ('ssh_password_failures', 'SSH 密码认证失败', 'count', 'repeated'),
+        ('clamav_match', 'ClamAV 特征库检测', 'boolean', 'enabled'),
+    ),
+}
+
+SECURITY_RESULTS = {
+    'temporary_executables': ('临时目录发现可执行文件，核对文件是否来自正常部署或软件更新。', '临时目录无法完整读取或达到检查上限。'),
+    'deleted_executables': ('进程仍在运行已删除的程序，核对近期更新和进程来源。', '当前 SSH 用户的进程可见范围有限，或达到检查上限。'),
+    'additional_root_accounts': ('发现 root 之外的 UID 0 账户，核对这些账户是否为管理员预期创建。', '无法完整读取本地账户列表。'),
+    'world_writable_startup_files': ('发现任意用户可写的计划任务或 systemd 配置，核对文件权限和来源。', '启动配置目录无法完整读取或达到检查上限。'),
+    'ssh_password_failures': ('认证日志样本中记录至少 10 次失败，核对登录审计及来源。', '无法从认证日志或系统日志中取得统计。'),
+    'clamav_match': ('ClamAV 在样本文件中发现特征匹配。请在主机上用 ClamAV 复查临时目录和网站目录，定位命中的文件。', 'ClamAV 或特征库不可用、没有可读样本、扫描出错或超时。'),
 }
 
 _JOBS = (
@@ -48,6 +68,12 @@ _JOBS = (
      'description': '检查 Nginx/Apache 版本及本机 TCP 80/443 监听状态。',
      'dependencies': ['Linux', 'python3'],
      'limitations': ['可执行文件存在不代表服务健康；本机监听不代表公网可达。', '不读取站点配置、日志或证书私钥。']},
+    {'code': 'linux_security', 'version': '1', 'name': 'Linux 安全扫描',
+     'description': '检查常见入侵迹象。已安装 ClamAV 的主机还可从常见网站和临时目录抽样扫描。',
+     'dependencies': ['Linux、SSH、Python 3', '可选：/usr/bin/clamscan 和可用的本机特征库'],
+     'limitations': ['ClamAV 最多检查 96 个样本文件，单个不超过 4 MiB，最长 22 秒。',
+                     '查看最多 256 KiB 的认证日志，或近 24 小时最多 50 条 SSH 密码失败的系统日志。权限不足或超时会标为待核实。',
+                     '异常是核查线索，未发现异常只代表本次覆盖范围。']},
 )
 
 
@@ -141,4 +167,6 @@ def command(code, params):
         binary = '/www/server/php/%s/bin/php' % params['php_version']
         return 'if [ -x %s ]; then %s -r %s; else exit 42; fi' % (
             shlex.quote(binary), shlex.quote(binary), shlex.quote(_PHP))
+    if code == 'linux_security':
+        return 'python3 -I -c %s' % shlex.quote(inspect.getsource(linux_security))
     return 'python3 -c %s' % shlex.quote(_LINUX if code == 'linux_inspection' else _WEB)

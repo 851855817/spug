@@ -65,6 +65,8 @@ def _scalar(value, kind):
         return type(value) is bool
     if kind == 'integer':
         return type(value) is int and 1 <= value <= 65536
+    if kind == 'count':
+        return type(value) is int and 0 <= value <= 65536
     if kind in ('number', 'percent'):
         maximum = 100 if kind == 'percent' else 1_000_000
         return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= maximum
@@ -81,14 +83,16 @@ def parse_probe(job, payload):
     checks = []
     for key, label, kind, rule in schema:
         value = payload['values'].get(key)
+        security_summary = catalogue.SECURITY_RESULTS.get(key) if job == 'linux_security' else None
         if not _scalar(value, kind):
             checks.append({'key': key, 'label': label, 'status': 'unknown', 'value': None,
-                           'summary': '未采集到有效数据'})
+                           'summary': security_summary[1] if security_summary else '未采集到有效数据'})
             continue
         warning = ((rule == 'enabled' and value is True) or (rule == 'disabled' and value is False)
-                   or (rule == 'high' and value >= 90) or (rule == 'low' and value < 10))
+                   or (rule == 'high' and value >= 90) or (rule == 'low' and value < 10)
+                   or (rule == 'nonzero' and value > 0) or (rule == 'repeated' and value >= 10))
         checks.append({'key': key, 'label': label, 'status': 'warning' if warning else 'ok',
-                       'value': value, 'summary': '需要关注' if warning else '已采集'})
+                       'value': value, 'summary': (security_summary[0] if security_summary else '需要关注') if warning else '已采集'})
     if not any(x['status'] != 'unknown' for x in checks):
         raise ProbeError('check_error', reason='no_metrics')
     return checks

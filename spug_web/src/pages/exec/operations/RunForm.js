@@ -37,6 +37,8 @@ export default function RunForm({catalog, onCreated}) {
     <Form.Item label="标准作业"><Select placeholder="标准作业" style={{width: '100%'}} value={job} disabled={busy} onChange={setJob}
       options={jobs.map(item => ({value: item.code, label: `${item.name} · v${item.version}`}))}/></Form.Item>
     {selectedJob && <Typography.Paragraph type="secondary">{selectedJob.description}</Typography.Paragraph>}
+    {job === 'linux_security' && <Alert type="info" showIcon
+      message="结果仅覆盖本次检查范围。ClamAV 未安装、日志不可读或扫描超时的项目会标为待核实。"/>}
     <Form.Item label="选择主机"><Select placeholder="选择主机" mode="multiple" showSearch optionFilterProp="label" style={{width: '100%'}} disabled={busy}
       value={hostIds} onChange={setHostIds} options={(catalog.hosts || []).map(host => ({value: host.id, disabled: !access.canManage('host', host.id), label: `${hostName(host)}${access.canManage('host', host.id) ? '' : ' · 只读'}`}))}/></Form.Item>
     <Form.Item label="选择分组（包含子组）"><Select placeholder="选择分组" mode="multiple" showSearch optionFilterProp="label" style={{width: '100%'}} disabled={busy}

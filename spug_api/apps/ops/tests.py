@@ -46,7 +46,7 @@ class OpsTests(TestCase):
 
     def test_catalogue_and_superadmin_only(self):
         data = self.request('get', '/ops/catalog/')
-        self.assertEqual(len(data['jobs']), 3)
+        self.assertIn('linux_security', {job['code'] for job in data['jobs']})
         self.assertEqual(len(data['hosts']), 3)
         self.assertNotIn('PRIVATE', json.dumps(data))
         self.admin.is_supper = False
@@ -301,7 +301,8 @@ class ProbeTests(SimpleTestCase):
         self.assertEqual(by_key['allow_url_include']['status'], 'unknown')
 
     def test_fixed_catalogue_rejects_commands_paths_and_php_injection(self):
-        self.assertEqual(len(catalogue.jobs()), 3)
+        self.assertEqual({job['code'] for job in catalogue.jobs()},
+                         {'linux_inspection', 'php_environment', 'web_environment', 'linux_security'})
         self.assertNotIn('PRIVATE', catalogue.command('linux_inspection', {}))
         for params in ({'php_version': '74;id'}, {'path': '/etc/shadow'}, {'template': 'custom'}):
             with self.assertRaises(ValueError):
