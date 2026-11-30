@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Modal, Select, Space, Spin, Tag, Typography } from 'antd';
 import Table from 'components/ResizableTable';
 import { hasPermission, http } from 'libs';
-import { ACTIVE_STATES, CATEGORY_LABELS, RUN_LABELS, displayValue, downloadReport, failureHint, hostName } from './helpers';
+import { ACTIVE_STATES, CATEGORY_LABELS, RUN_LABELS, displayValue, downloadReport, failureHint, hostName, parseRunId } from './helpers';
 import {useResourceAccess} from 'resources/ResourceAccess';
 
 const POLL_INTERVAL = 5000;
@@ -11,6 +11,7 @@ const stateColor = state => ['success', 'ok', 'same'].includes(state) ? 'green' 
 function State({value, labels}) {return <Tag color={stateColor(value)}>{labels[value] || '未知'}</Tag>;}
 const RESULT_LABELS = {normal: '正常', abnormal: '异常', unverified: '待核实', pending: '待执行', running: '采集中', cancelled: '已取消'};
 const RESULT_COLORS = {normal: 'green', abnormal: 'red', unverified: 'orange'};
+const RECHECKABLE_RUNS = ['completed', 'cancelled'];
 // Interpret only the fixed v1 probe contract; historical snapshots need no new probe.
 const CHECK_KEYS = {
   php_environment: ['display_errors', 'expose_php', 'allow_url_include', 'extension_curl', 'extension_openssl', 'extension_mbstring', 'extension_pdo_mysql'],
@@ -91,7 +92,7 @@ function Checks({checks, run}) {
   ]}/>;
 }
 
-export default function RunDetail({runId}) {
+export default function RunDetail({runId, onRecheck}) {
   const access = useResourceAccess();
   const allowed = hasPermission('ops.job.view');
   const canAct = (kind, current) => access.canAll('host', (current?.targets || []).map(target => target.host?.id), `ops.job.${kind}`);
@@ -190,12 +191,21 @@ export default function RunDetail({runId}) {
     const state = resultState(target); result[state] = (result[state] || 0) + 1; return result;
   }, {});
   const visibleTargets = targets.filter(target => !stateFilter || resultState(target) === stateFilter);
+  const recheckTargets = visibleTargets.filter(target => ['abnormal', 'unverified'].includes(resultState(target)));
+  const recheckIds = [...new Set(recheckTargets.map(target => parseRunId(target.host?.id)).filter(Boolean))];
+  const canRecheck = onRecheck && hasPermission('ops.job.create') && RECHECKABLE_RUNS.includes(run.state) &&
+    !counts.running && !counts.pending &&
+    recheckIds.length > 0 && recheckIds.length === recheckTargets.length &&
+    access.canAll('host', recheckIds, 'ops.job.create');
   const busy = Boolean(action);
   return <Card title={`作业 #${run.id} · ${run.job_name || run.job}`}>
     <Space wrap style={{marginBottom: 16}}>
       <State value={run.state} labels={RUN_LABELS}/>
       <Button loading={loading} disabled={busy} onClick={() => {pollCount.current = 0; setPollStopped(false); setPollRevision(value => value + 1); refresh();}}>刷新详情</Button>
       <Button disabled={loading || busy} onClick={() => downloadReport(run, null, error)}>下载 JSON 报告</Button>
+      {canRecheck && <Button disabled={error || busy || loading} onClick={() => onRecheck({
+        runId: run.id, job: run.job, version: String(run.version), params: run.params || {}, hostIds: recheckIds,
+      })}>{`复查异常主机（${recheckIds.length} 台）`}</Button>}
       {['paused', 'tripped'].includes(run.state) && <Button type="primary" disabled={!canAct('continue', run) || error || busy || loading} loading={action === 'continue'} onClick={() => confirmAction('continue')}>继续下一批</Button>}
       {['queued', 'running', 'paused', 'tripped'].includes(run.state) && <Button danger disabled={!canAct('cancel', run) || error || busy} loading={action === 'cancel'} onClick={() => confirmAction('cancel')}>取消未执行项</Button>}
     </Space>
@@ -204,8 +214,11 @@ export default function RunDetail({runId}) {
     {run.state === 'tripped' && <Alert showIcon type="error" message="本批失败或待核实达到阈值，已熔断。核对原因后明确确认才能继续。"/>}
     {pollStopped && ACTIVE_STATES.includes(run.state) && <Typography.Paragraph type="secondary">自动刷新已结束，请手动刷新。</Typography.Paragraph>}
     <Space wrap style={{marginBottom: 16}}>
-      <strong>共 {targets.length} 台</strong>
-      {Object.entries(RESULT_LABELS).filter(([state]) => counts[state]).map(([state, label]) => <span key={state}>{label} {counts[state]}</span>)}
+      <Button type={!stateFilter ? 'primary' : 'default'} aria-pressed={!stateFilter}
+        onClick={() => setStateFilter(undefined)}>全部 {targets.length} 台</Button>
+      {Object.entries(RESULT_LABELS).filter(([state]) => counts[state]).map(([state, label]) =>
+        <Button key={state} type={stateFilter === state ? 'primary' : 'default'} aria-pressed={stateFilter === state}
+          onClick={() => setStateFilter(stateFilter === state ? undefined : state)}>{`${label} ${counts[state]}`}</Button>)}
       <Select allowClear placeholder="结果状态" style={{width: 150}} value={stateFilter} onChange={setStateFilter}
         options={Object.entries(RESULT_LABELS).map(([value, label]) => ({value, label}))}/>
     </Space>

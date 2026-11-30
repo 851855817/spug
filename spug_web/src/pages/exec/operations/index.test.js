@@ -79,6 +79,48 @@ test('catalog displays read-only descriptions, dependencies and limitations', as
   expect(container.textContent).toContain('不读取完整配置；仅检查根分区');
 });
 
+test('result counters filter hosts and a recheck draft carries the failed hosts and original PHP version', async () => {
+  const completed = {...run, state: 'completed', job: 'php_environment', params: {php_version: '82'}, targets: [
+    run.targets[0], run.targets[1],
+    {id: 13, host: {id: 3, name: '仅待核实主机'}, state: 'unknown', checks: []},
+  ]};
+  window.history.replaceState({}, '', '/exec/operations?run_id=7');
+  http.get.mockImplementation(url => Promise.resolve(url === '/api/ops/catalog/' ? catalog :
+    url === '/api/ops/runs/' ? {items: [], total: 0} : completed));
+  await act(async () => {ReactDOM.render(<Operations/>, container);});
+  act(() => {button('异常 1').click();});
+  expect(container.textContent).not.toContain('仅待核实主机');
+  await act(async () => {button('复查异常主机（1 台）').click();});
+  expect(http.post).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('复查来源：作业 #7');
+  expect(select('PHP分支').value).toBe('82');
+  expect([...select('选择主机').selectedOptions].map(option => option.value)).toEqual(['2']);
+  http.post.mockResolvedValue({...run, id: 8, state: 'queued'});
+  await act(async () => {button('确认执行复查').click();});
+  expect(http.post).toHaveBeenCalledWith('/api/ops/runs/', {
+    job: 'php_environment', host_ids: [2], group_ids: [], params: {php_version: '82'},
+    execution_mode: 'continuous', confirmed: true,
+  });
+  expect(window.location.search).toBe('?run_id=8');
+});
+
+test('a recheck draft blocks submission when any source host is missing from the current catalogue', async () => {
+  const recheck = {runId: 7, job: 'linux_inspection', version: '1', params: {}, hostIds: [1, 99]};
+  await act(async () => {ReactDOM.render(<RunForm catalog={catalog} recheck={recheck}/>, container);});
+  expect(container.textContent).toContain('请刷新并核对主机');
+  expect(button('确认执行复查').disabled).toBe(true);
+  expect(http.post).not.toHaveBeenCalled();
+});
+
+test('a cancelled run with an in-flight host cannot start a recheck', async () => {
+  http.get.mockResolvedValue({...run, state: 'cancelled', targets: [run.targets[1],
+    {id: 13, host: {id: 3, name: '仍在采集'}, state: 'running', checks: []}]});
+  const onRecheck = jest.fn();
+  await act(async () => {ReactDOM.render(<RunDetail runId={7} onRecheck={onRecheck}/>, container);});
+  expect(button('复查异常主机（1 台）')).toBeUndefined();
+  expect(onRecheck).not.toHaveBeenCalled();
+});
+
 test('creation immediately submits continuous inspection with the selected targets and PHP branch', async () => {
   const onCreated = jest.fn();
   await act(async () => {ReactDOM.render(<RunForm catalog={catalog} onCreated={onCreated}/>, container);});
