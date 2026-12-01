@@ -4,6 +4,7 @@ import Table from 'components/ResizableTable';
 import { hasPermission, http } from 'libs';
 import { ACTIVE_STATES, CATEGORY_LABELS, RUN_LABELS, displayValue, downloadReport, failureHint, hostName, parseRunId } from './helpers';
 import {useResourceAccess} from 'resources/ResourceAccess';
+import FileIntegrity from './FileIntegrity';
 
 const POLL_INTERVAL = 5000;
 const MAX_POLLS = 60;
@@ -233,7 +234,10 @@ export default function RunDetail({runId, onRecheck}) {
         <Button type="link" size="small" onClick={() => setExpandedIds(ids => ids.includes(target.id) ? ids.filter(id => id !== target.id) : [...ids, target.id])}>
           {expandedIds.includes(target.id) ? '收起数据' : `查看数据（${target.checks.length} 项）`}</Button> : '暂无数据'},
     ]} expandable={{expandedRowKeys: expandedIds, onExpandedRowsChange: setExpandedIds,
-      rowExpandable: target => Boolean(target.checks?.length), expandedRowRender: target => <Checks checks={target.checks} run={run}/>}}/>
+      rowExpandable: target => Boolean(target.checks?.length), expandedRowRender: target => <>
+        {run.job === 'file_integrity' && <FileIntegrity run={run} target={target}/>}
+        <Checks checks={target.checks} run={run}/>
+      </>}}/>
 
   </Card>;
 }

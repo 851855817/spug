@@ -2,7 +2,7 @@
 import inspect
 import shlex
 
-from . import linux_security
+from . import file_integrity, linux_security
 
 
 PHP_VERSIONS = ('74', '80', '81', '82', '83', '84', '85')
@@ -43,6 +43,11 @@ SCHEMAS = {
         ('ssh_password_failures', 'SSH 密码认证失败', 'count', 'repeated'),
         ('clamav_match', 'ClamAV 特征库检测', 'boolean', 'enabled'),
     ),
+    'file_integrity': (
+        ('ssh_files', 'SSH 授权和服务配置', 'snapshot', None),
+        ('startup_files', '计划任务和服务配置', 'snapshot', None),
+        ('web_files', '网站脚本和页面文件', 'snapshot', None),
+    ),
 }
 
 SECURITY_RESULTS = {
@@ -74,6 +79,11 @@ _JOBS = (
      'limitations': ['ClamAV 最多检查 96 个样本文件，单个不超过 4 MiB，最长 22 秒。',
                      '查看最多 256 KiB 的认证日志，或近 24 小时最多 50 条 SSH 密码失败的系统日志。权限不足或超时会标为待核实。',
                      '异常是核查线索，未发现异常只代表本次覆盖范围。']},
+    {'code': 'file_integrity', 'version': '1', 'name': '文件完整性巡检',
+     'description': '记录 SSH、启动配置和常见网站文件的摘要，供同一主机的后续巡检对比。',
+     'dependencies': ['Linux、SSH、Python 3', '相应目录读取权限'],
+     'limitations': ['固定检查目录和深度，每类最多 64 个文件，单个文件最多 1 MiB。',
+                     '只保存路径和 SHA-256 摘要。无法读取、达到上限的范围显示待核实。']},
 )
 
 
@@ -169,4 +179,6 @@ def command(code, params):
             shlex.quote(binary), shlex.quote(binary), shlex.quote(_PHP))
     if code == 'linux_security':
         return 'python3 -I -c %s' % shlex.quote(inspect.getsource(linux_security))
+    if code == 'file_integrity':
+        return 'python3 -I -c %s' % shlex.quote(inspect.getsource(file_integrity))
     return 'python3 -c %s' % shlex.quote(_LINUX if code == 'linux_inspection' else _WEB)

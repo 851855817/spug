@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Collapse, Empty, InputNumber, Modal, Space, Spin, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Collapse, Empty, InputNumber, Modal, Select, Space, Spin, Typography } from 'antd';
 import { hasPermission, http } from 'libs';
 import { Status } from './TaskEvidence';
 import ResolveForm from './ResolveForm';
@@ -22,6 +22,7 @@ export default function TaskDetail({taskId, acknowledgements = {}, onTaskChange,
   const [batchEnabled, setBatchEnabled] = useState(true);
   const [batchSize, setBatchSize] = useState(1);
   const [failureThreshold, setFailureThreshold] = useState(1);
+  const [pilot, setPilot] = useState(undefined);
   const generation = useRef(0);
   const actionRevision = useRef(0);
   const actionPending = useRef(false);
@@ -35,6 +36,7 @@ export default function TaskDetail({taskId, acknowledgements = {}, onTaskChange,
     let timer;
     setTask(null); setAcknowledged([]); setError(''); setBusy(false);
     setBatchEnabled(true); setBatchSize(1); setFailureThreshold(1);
+    setPilot(undefined);
     async function poll() {
       const revision = actionRevision.current;
       try {
@@ -67,7 +69,8 @@ export default function TaskDetail({taskId, acknowledgements = {}, onTaskChange,
     setBusy(true);
     try {
       const payload = action === 'start' ? startPayload(task, acknowledged,
-        batchEnabled ? {batch_size: batchSize, failure_threshold: failureThreshold} : undefined) : values;
+        batchEnabled ? {batch_size: batchSize, failure_threshold: failureThreshold,
+          ...(pilot ? {pilot_panel_id: pilot} : {})} : undefined) : values;
       const result = await http.post(`/api/baota/tasks/${task.id}/${action}/`, payload);
       if (token !== generation.current) return;
       if (action === 'retry') {if (onRetry) onRetry(result.id);}
@@ -93,10 +96,17 @@ export default function TaskDetail({taskId, acknowledgements = {}, onTaskChange,
   const ready = task.state === 'prepared' && counts.ready > 0;
   const confirmed = required.every(code => acknowledged.includes(code));
   const batch = task.batch || {};
+  const pilotOptions = ['panel_upgrade', 'php_update'].includes(task.operation) ? (task.targets || [])
+    .filter(target => target.state === 'prepared' && target.children?.some(child => child.state === 'ready'))
+    .map(target => ({value: target.panel?.id, label: target.panel?.name || `面板 ${target.panel?.id}`}))
+    .filter(option => option.value) : [];
+  const pilotPanelId = task.execution_policy?.pilot_panel_id;
+  const currentPilot = pilotPanelId && task.targets?.find(target => target.panel?.id === pilotPanelId);
   const canContinue = batch.enabled && ['paused', 'tripped'].includes(batch.state) &&
-    !batch.active && !batch.unresolved && (batch.pending > 0 || batch.remaining_in_batch > 0);
+    !batch.active && !batch.unresolved && !batch.pilot_blocked && (batch.pending > 0 || batch.remaining_in_batch > 0);
   const validPolicy = !batchEnabled || (Number.isInteger(batchSize) && batchSize >= 1 && batchSize <= 10 &&
-    Number.isInteger(failureThreshold) && failureThreshold >= 1 && failureThreshold <= batchSize);
+    Number.isInteger(failureThreshold) && failureThreshold >= 1 && failureThreshold <= batchSize &&
+    (!pilot || (pilotOptions.length > 1 && pilotOptions.some(option => option.value === pilot))));
   return <Card title={`任务 #${task.id} · ${OPERATION_LABELS[task.operation] || task.operation}`}>
     {error && <Alert type="error" message={error}/>}
     <Space wrap><Status state={task.state}/><Typography.Text type="secondary">{(task.targets || []).length} 个面板</Typography.Text>
@@ -105,6 +115,7 @@ export default function TaskDetail({taskId, acknowledgements = {}, onTaskChange,
         <Typography.Text key={key} type={key === 'failed' ? 'danger' : key === 'uncertain' ? 'warning' : undefined}>{label} {counts[key]}</Typography.Text>)}
     </Space>
     {task.retry_parent_id && <Typography.Paragraph type="secondary">重试来源：任务 #{task.retry_parent_id}</Typography.Paragraph>}
+    {currentPilot && <Typography.Paragraph>试点面板：{currentPilot.panel.name} · 后续每批 {task.execution_policy.batch_size} 台</Typography.Paragraph>}
     {batch.enabled && batch.state !== 'completed' && <Typography.Paragraph type="secondary" style={{marginTop: 12}}>
       第 {batch.index} / {batch.total} 批 · 后续 {batch.pending || 0} 个面板
     </Typography.Paragraph>}
@@ -149,12 +160,15 @@ export default function TaskDetail({taskId, acknowledgements = {}, onTaskChange,
       }}>{acknowledgements[code] || (code === 'ssl_panel_sync' ? SSL_ACK : code === 'upload_overwrite' ? '确认按预检目录上传并覆盖同名文件；已上传的内容不会因取消而撤回。' : `确认影响项：${code}`)}</Checkbox></div>)}
       <div style={{marginBottom: 12}}><Checkbox checked={batchEnabled} onChange={event => setBatchEnabled(event.target.checked)}>分批执行，每批结束后核对结果</Checkbox></div>
       {batchEnabled && <Space wrap style={{marginBottom: 12}}>
+        {pilotOptions.length > 1 && <Select aria-label="选择试点面板" placeholder="选择试点面板（可选）"
+          style={{minWidth: 200}} allowClear value={pilot || undefined} options={pilotOptions} onChange={setPilot}/>}
         <Typography.Text>每批面板数</Typography.Text><InputNumber aria-label="每批面板数" min={1} max={10} precision={0} value={batchSize}
           onChange={value => {setBatchSize(value); if (value && failureThreshold > value) setFailureThreshold(value);}}/>
         <Typography.Text>失败熔断阈值</Typography.Text><InputNumber aria-label="失败熔断阈值" min={1} max={batchSize || 1} precision={0}
           value={failureThreshold} onChange={setFailureThreshold}/>
       </Space>}
-      <div>{hasPermission('exec.panel.execute') && <Button type="primary" disabled={!canAct('execute') || !confirmed || !validPolicy} loading={busy} onClick={() => command('start')}>确认并开始执行</Button>}</div>
+      <div>{hasPermission('exec.panel.execute') && <Button type="primary" disabled={!canAct('execute') || !confirmed || !validPolicy} loading={busy}
+        onClick={() => command('start')}>{batchEnabled && pilot ? '确认执行试点' : '确认并开始执行'}</Button>}</div>
     </div>}
     {resolution && <ResolveForm taskId={task.id} {...resolution} onClose={() => setResolution(null)} onSaved={result => {
       actionRevision.current++; setTask(result);

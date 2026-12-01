@@ -17,6 +17,9 @@ jest.mock('antd', () => {
     Button: ({children, onClick, disabled, loading}) => <button disabled={disabled || loading} onClick={onClick}>{children}</button>,
     Checkbox: ({children, checked, onChange}) => <label><input type="checkbox" checked={checked} onChange={onChange}/>{children}</label>,
     InputNumber: ({value, onChange, min, max, ...props}) => <input {...props} type="number" value={value} min={min} max={max} onChange={e => onChange(Number(e.target.value))}/>,
+    Select: ({value, onChange, options, 'aria-label': label}) => <select aria-label={label} value={value || ''}
+      onChange={event => onChange(Number(event.target.value))}><option value="">请选择</option>
+      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>,
     Modal: {confirm: jest.fn()}, Form: {useForm: () => [{}]}, message: {success: jest.fn()}};
 });
 jest.mock('./ResolveForm', () => () => null);
@@ -35,6 +38,25 @@ beforeEach(() => {
 });
 afterEach(() => {act(() => {ReactDOM.unmountComponentAtNode(container);}); container.remove(); jest.clearAllMocks();});
 const button = text => [...container.querySelectorAll('button')].find(x => x.textContent === text);
+
+test('upgrade preview submits the selected runnable panel as the only pilot', async () => {
+  const first = task.targets[0];
+  const upgrade = {...task, operation: 'php_update', required_acknowledgements: [],
+    targets: [first, {...first, id: 4, panel: {id: 2, name: 'Panel B'}},
+      {...first, id: 5, state: 'failed', panel: {id: 3, name: 'Panel C'}}]};
+  http.get.mockResolvedValue(upgrade);
+  await act(async () => {ReactDOM.render(<TaskDetail taskId={7}/>, container);});
+  const selection = container.querySelector('select[aria-label="选择试点面板"]');
+  expect(Array.from(selection.options).map(option => option.value)).toEqual(['', '1', '2']);
+  await act(async () => {
+    selection.value = '2';
+    selection.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  await act(async () => {button('确认执行试点').click();});
+  expect(http.post).toHaveBeenCalledWith('/api/baota/tasks/7/start/', {
+    acknowledgements: [], execution_policy: {batch_size: 1, failure_threshold: 1, pilot_panel_id: 2},
+  });
+});
 
 test('frozen SSL preview requires an unchecked explicit acknowledgement and starts only by task id', async () => {
   await act(async () => ReactDOM.render(<TaskDetail taskId={7} acknowledgements={{ssl_panel_sync: '影响未选网站和面板 TLS'}}/>, container));

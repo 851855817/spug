@@ -10,7 +10,7 @@ import time
 
 from paramiko import AuthenticationException, AutoAddPolicy, SSHClient, SSHException
 from libs.ssh import SSH
-from . import catalogue
+from . import catalogue, file_integrity
 
 
 TOTAL_TIMEOUT = 60
@@ -84,6 +84,13 @@ def parse_probe(job, payload):
     for key, label, kind, rule in schema:
         value = payload['values'].get(key)
         security_summary = catalogue.SECURITY_RESULTS.get(key) if job == 'linux_security' else None
+        if kind == 'snapshot':
+            valid = file_integrity.valid_snapshot(key, value)
+            complete = valid and value['complete']
+            checks.append({'key': key, 'label': label, 'status': 'ok' if complete else 'unknown',
+                           'value': len(value['files']) if valid else None, 'snapshot': value if valid else None,
+                           'summary': '已生成文件摘要' if complete else '部分文件不可读或超出巡检范围'})
+            continue
         if not _scalar(value, kind):
             checks.append({'key': key, 'label': label, 'status': 'unknown', 'value': None,
                            'summary': security_summary[1] if security_summary else '未采集到有效数据'})
@@ -93,7 +100,7 @@ def parse_probe(job, payload):
                    or (rule == 'nonzero' and value > 0) or (rule == 'repeated' and value >= 10))
         checks.append({'key': key, 'label': label, 'status': 'warning' if warning else 'ok',
                        'value': value, 'summary': (security_summary[0] if security_summary else '需要关注') if warning else '已采集'})
-    if not any(x['status'] != 'unknown' for x in checks):
+    if not any(x['status'] != 'unknown' or (x.get('snapshot') or {}).get('files') for x in checks):
         raise ProbeError('check_error', reason='no_metrics')
     return checks
 

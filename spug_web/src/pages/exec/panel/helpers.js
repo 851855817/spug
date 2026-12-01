@@ -160,12 +160,18 @@ export function startPayload(task, acknowledged, executionPolicy) {
   if (required.length !== acknowledged.length || required.some(code => !acknowledged.includes(code))) throw new Error('请逐项确认预检影响范围');
   const payload = {acknowledgements: [...required]};
   if (executionPolicy !== undefined) {
-    const {batch_size, failure_threshold} = executionPolicy;
+    const {batch_size, failure_threshold, pilot_panel_id} = executionPolicy;
     if (!Number.isInteger(batch_size) || batch_size < 1 || batch_size > 10 ||
         !Number.isInteger(failure_threshold) || failure_threshold < 1 || failure_threshold > batch_size) {
       throw new Error('每批须为 1 至 10 个面板，失败阈值须为 1 至每批面板数');
     }
     payload.execution_policy = {batch_size, failure_threshold};
+    if (pilot_panel_id !== undefined) {
+      if (!['php_update', 'panel_upgrade'].includes(task.operation) || !Number.isSafeInteger(pilot_panel_id) || pilot_panel_id < 1) {
+        throw new Error('请选择已通过预检的试点面板');
+      }
+      payload.execution_policy.pilot_panel_id = pilot_panel_id;
+    }
   }
   return payload;
 }

@@ -95,6 +95,12 @@ class BaselinesView(OpsView):
                 baselines = baselines.filter(**{field: request.GET[field]})
         if request.GET.get('php_version'):
             baselines = baselines.filter(params__php_version=request.GET['php_version'])
+        if request.GET.get('host_id'):
+            try:
+                host_id = service.positive(int(request.GET['host_id']), '主机编号')
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError('请选择有效主机') from None
+            baselines = baselines.filter(target__host_id=host_id)
         query = request.GET.get('q', '').strip()
         if query:
             baselines = baselines.filter(name__icontains=query[:100])

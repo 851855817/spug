@@ -21,6 +21,7 @@ MAX_JSON_BYTES = 1024 * 1024
 TERMINAL = frozenset(('success', 'failed', 'already', 'skipped', 'cancelled'))
 ACTIVE = frozenset(('preflighting', 'running', 'dispatching', 'reconciling'))
 ACK_CODES = frozenset(('ssl_panel_sync', 'legacy_panel_upgrade', 'php_update_restart', 'upload_overwrite'))
+PILOT_OPERATIONS = frozenset(('php_update', 'panel_upgrade'))
 
 
 def now():
@@ -269,11 +270,25 @@ def required_acks(targets):
 
 
 def validate_execution_policy(value):
-    strict(value, ('batch_size', 'failure_threshold'), ('batch_size', 'failure_threshold'))
+    strict(value, ('batch_size', 'failure_threshold', 'pilot_panel_id'), ('batch_size', 'failure_threshold'))
     size, threshold = value['batch_size'], value['failure_threshold']
     if type(size) is not int or not 1 <= size <= 10 or type(threshold) is not int or not 1 <= threshold <= size:
         raise ValueError('每批须为 1 至 10 个面板，失败阈值须为 1 至每批面板数')
-    return {'batch_size': size, 'failure_threshold': threshold}
+    policy = {'batch_size': size, 'failure_threshold': threshold}
+    if 'pilot_panel_id' in value:
+        if type(value['pilot_panel_id']) is not int:
+            raise ValueError('请选择有效试点面板')
+        policy['pilot_panel_id'] = positive_id(value['pilot_panel_id'])
+    return policy
+
+
+def batch_bounds(policy):
+    index, size = policy['index'], policy['batch_size']
+    if 'pilot_panel_id' not in policy:
+        return (index - 1) * size, index * size
+    if index == 1:
+        return 0, 1
+    return 1 + (index - 2) * size, 1 + (index - 1) * size
 
 
 def batch_failed_target(task, target):
@@ -289,8 +304,8 @@ def batch_failed_target(task, target):
 
 def current_batch_targets(task, targets):
     policy = task.execution_policy
-    start = (policy['index'] - 1) * policy['batch_size']
-    ids = policy['target_ids'][start:start + policy['batch_size']]
+    start, end = batch_bounds(policy)
+    ids = policy['target_ids'][start:end]
     return [target for target in targets if target.pk in ids]
 
 
@@ -365,16 +380,20 @@ def batch_status(task, targets=None):
         return {'enabled': False}
     targets = list(task.targets.all()) if targets is None else targets
     ids, size, index = policy['target_ids'], policy['batch_size'], policy['index']
-    current_ids = ids[(index - 1) * size:index * size]
+    start, end = batch_bounds(policy)
+    current_ids = ids[start:end]
     current = [target for target in targets if target.pk in current_ids]
     failed = [t.pk for t in current if batch_failed_target(task, t)]
     unresolved = any(t.state in ('remote', 'uncertain') or any(c['state'] in ('remote', 'uncertain') for c in t.children)
                      for t in current)
     active = any(t.state in ACTIVE for t in current)
     finished = bool(current) and all(t.state in TERMINAL | {'completed'} for t in current)
-    pending = max(0, len(ids) - index * size)
+    pending = max(0, len(ids) - end)
     new_failures = set(failed) - set(policy.get('acknowledged_failure_ids', []))
-    tripped = unresolved or len(new_failures) >= policy['failure_threshold']
+    pilot = 'pilot_panel_id' in policy and index == 1
+    pilot_blocked = pilot and finished and (len(current) != 1 or not any(
+        child['state'] == 'success' for child in current[0].children) or bool(failed))
+    tripped = pilot_blocked or unresolved or len(new_failures) >= (1 if pilot else policy['failure_threshold'])
     state = policy['state']
     if task.cancel_requested:
         state = 'cancelled'
@@ -384,7 +403,8 @@ def batch_status(task, targets=None):
         state = 'tripped'
     elif finished:
         state = 'paused' if state != 'tripped' else state
-    reason = ('存在远端处理中或待核实结果，请先只读核验或人工判定' if unresolved else
+    reason = ('试点未通过，后续面板已暂停。请处理试点问题后重新预检。' if pilot_blocked else
+              '存在远端处理中或待核实结果，请先只读核验或人工判定' if unresolved else
               '本批失败达到阈值，核对结果并明确确认后才能继续' if state == 'tripped' and tripped else
               '本批曾出现待核实结果，请核对后明确确认继续' if state == 'tripped' else
               '本批已结束，请核对结果后继续下一批' if state == 'paused' else '')
@@ -393,10 +413,13 @@ def batch_status(task, targets=None):
         deployable = [{'target_id': t.pk, 'child_key': child['snapshot']['key'],
                        'panel_name': t.panel_snapshot.get('name', ''), 'label': child['snapshot'].get('label', '')}
                       for t in current for child in t.children if verified_deployment(task, t, child)]
-    return {'enabled': True, 'index': index, 'total': (len(ids) + size - 1) // size,
+    first = int('pilot_panel_id' in policy)
+    return {'enabled': True, 'index': index, 'total': first + (len(ids) - first + size - 1) // size,
             'state': state, 'pending': pending, 'remaining_in_batch': sum(t.state == 'queued' for t in current),
-            'batch_size': size, 'failure_threshold': policy['failure_threshold'], 'failure_count': len(failed),
+            'batch_size': 1 if pilot else size, 'failure_threshold': 1 if pilot else policy['failure_threshold'],
+            'failure_count': len(failed),
             'active': active, 'unresolved': unresolved, 'finished': finished,
+            'pilot_blocked': pilot_blocked,
             'requires_acknowledgement': state == 'tripped', 'pause_reason': reason, 'deployable': deployable,
             'deployment_pending': bool(policy.get('deployment'))}
 
@@ -406,8 +429,8 @@ def batch_allows(task, target, targets=None):
         return True
     policy = task.execution_policy
     status = batch_status(task, targets)
-    start = (policy['index'] - 1) * policy['batch_size']
-    return status['state'] == 'running' and target.pk in policy['target_ids'][start:start + policy['batch_size']]
+    start, end = batch_bounds(policy)
+    return status['state'] == 'running' and target.pk in policy['target_ids'][start:end]
 
 
 def refresh_task(task):
@@ -482,9 +505,18 @@ def start(user, task_id, data, *, scheduled=False):
                 configured(target.panel, target.panel_snapshot['api_config_revision'])
         task.acknowledgements = sorted(codes)
         if policy:
-            runnable = [t.pk for t in targets if t.state == 'prepared' and any(c['state'] == 'ready' for c in t.children)]
+            runnable_targets = [t for t in targets if t.state == 'prepared' and any(c['state'] == 'ready' for c in t.children)]
+            runnable = [t.pk for t in runnable_targets]
             if not runnable:
                 raise ValueError('没有待执行项目，请重新预检')
+            if 'pilot_panel_id' in policy:
+                if scheduled or task.operation not in PILOT_OPERATIONS:
+                    raise ValueError('指定试点仅适用于手动运行的面板升级或 PHP 更新')
+                pilot = next((t for t in runnable_targets if t.panel_id == policy['pilot_panel_id']), None)
+                if pilot is None or len(runnable) < 2:
+                    raise ValueError('试点须通过预检，且至少还有一个待执行面板')
+                runnable.remove(pilot.pk)
+                runnable.insert(0, pilot.pk)
             task.execution_policy = {**policy, 'target_ids': runnable, 'index': 1, 'state': 'running',
                 'acknowledged_failure_ids': [], 'failure_baseline': {
                     str(t.pk): t.summary.get('upload', {}).get('failed', 0) for t in targets if t.pk in runnable}}
@@ -532,13 +564,15 @@ def continue_batch(user, task_id, data):
             return task
         if status['active'] or status['unresolved']:
             raise ValueError('本批仍在调用、远端处理中或待核实，请先核验结果')
+        if status['pilot_blocked']:
+            raise ValueError('试点未通过，请处理后重新预检')
         if status['state'] not in ('paused', 'tripped'):
             raise ValueError('任务当前没有可继续的批次')
         if status['requires_acknowledgement'] and data.get('acknowledge') is not True:
             raise ValueError('本批已熔断，请明确确认核对结果后继续')
         policy = dict(task.execution_policy)
-        start_index = (policy['index'] - 1) * policy['batch_size']
-        ids = policy['target_ids'][start_index:start_index + policy['batch_size']]
+        start_index, end_index = batch_bounds(policy)
+        ids = policy['target_ids'][start_index:end_index]
         if status['finished']:
             if not status['pending']:
                 raise ValueError('没有尚未执行的批次')
@@ -668,7 +702,7 @@ def task_view(task, detail=True, user=None):
             'retry_parent_id': task.retry_parent_id, 'cancel_requested': task.cancel_requested,
             'acknowledgements': task.acknowledgements, 'created_at': task.created_at.isoformat(),
             'updated_at': task.updated_at.isoformat(), 'batch': batch_status(task),
-            'execution_policy': {key: task.execution_policy[key] for key in ('batch_size', 'failure_threshold')
+            'execution_policy': {key: task.execution_policy[key] for key in ('batch_size', 'failure_threshold', 'pilot_panel_id')
                                  if key in task.execution_policy}}
     if detail:
         targets = list(task.targets.all())

@@ -37,6 +37,43 @@ class PanelBatchTests(TransactionTestCase):
         return s.start(self.admin, task.pk, {'acknowledgements': [], 'execution_policy': {
             'batch_size': size, 'failure_threshold': threshold}})
 
+    def test_selected_pilot_runs_alone_then_releases_the_next_batch(self):
+        task = self.prepared_panels(4)
+        task.operation = 'php_update'
+        task.save(update_fields=['operation'])
+        panel_ids = list(task.targets.order_by('pk').values_list('panel_id', flat=True))
+        options = {'batch_size': 2, 'failure_threshold': 2, 'pilot_panel_id': panel_ids[-1]}
+        with self.assertRaises(ValueError):
+            s.start(self.admin, task.pk, {'acknowledgements': [], 'execution_policy': {**options, 'pilot_panel_id': 99999}})
+        s.start(self.admin, task.pk, {'acknowledgements': [], 'execution_policy': options})
+        self.assertTrue(self.worker.run_once())
+        self.assertFalse(self.worker.run_once())
+        self.assertEqual([row[0] for row in self.op.sent], [panel_ids[-1]])
+        task.refresh_from_db()
+        batch = s.batch_status(task)
+        self.assertEqual((batch['state'], batch['total'], batch['pending'], batch['batch_size']), ('paused', 3, 3, 1))
+        s.continue_batch(self.admin, task.pk, {})
+        self.assertTrue(self.worker.run_once())
+        self.assertTrue(self.worker.run_once())
+        self.assertFalse(self.worker.run_once())
+        self.assertEqual({row[0] for row in self.op.sent[1:]}, set(panel_ids[:2]))
+
+    def test_failed_pilot_blocks_expansion_even_with_acknowledgement(self):
+        task = self.prepared_panels()
+        task.operation = 'panel_upgrade'
+        task.save(update_fields=['operation'])
+        pilot_id = task.targets.order_by('-pk').first().panel_id
+        s.start(self.admin, task.pk, {'acknowledgements': [], 'execution_policy': {
+            'batch_size': 2, 'failure_threshold': 2, 'pilot_panel_id': pilot_id}})
+        self.op.dispatch_result = {'state': 'failed', 'message': 'fixture failure', 'evidence': {}}
+        self.assertTrue(self.worker.run_once())
+        task.refresh_from_db()
+        self.assertEqual(s.batch_status(task)['state'], 'tripped')
+        self.assertTrue(s.batch_status(task)['pilot_blocked'])
+        with self.assertRaisesRegex(ValueError, '试点未通过'):
+            s.continue_batch(self.admin, task.pk, {'acknowledge': True})
+        self.assertFalse(self.worker.run_once())
+
     def test_batch_policy_is_optional_and_strictly_validated(self):
         task = self.prepared_panels()
         for policy in (None, {}, {'batch_size': True, 'failure_threshold': 1},

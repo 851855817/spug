@@ -209,6 +209,33 @@ class OpsTests(TestCase):
         self.request('post', '/ops/runs/%s/cancel/' % run['id'])
         self.assertEqual(self.request('get', '/ops/runs/%s/' % run['id'])['state'], 'cancelled')
 
+    def test_integrity_api_compares_only_the_same_host_and_connection(self):
+        before = self.create(job='file_integrity', host_ids=[self.hosts[0].id])
+        before_target = before.targets.get()
+        before_target.state = 'success'
+        before_target.checks = parse_probe('file_integrity', {'values': {'web_files': {'complete': True, 'files': {
+            '/var/www/edited.php': 'a' * 64, '/var/www/removed.php': 'b' * 64}}}})
+        before_target.save()
+        baseline = self.request('post', '/ops/baselines/', {
+            'run_id': before.id, 'target_id': before_target.id, 'name': 'Verified snapshot'})
+        current = self.create(job='file_integrity')
+        target = current.targets.get(host=self.hosts[0])
+        target.state = 'success'
+        target.checks = parse_probe('file_integrity', {'values': {'web_files': {'complete': False, 'files': {
+            '/var/www/edited.php': 'c' * 64, '/var/www/added.php': 'd' * 64}}}})
+        target.save()
+        filters = {'job': 'file_integrity', 'host_id': self.hosts[0].id}
+        self.assertEqual(self.request('get', '/ops/baselines/', filters)['total'], 1)
+        self.assertEqual(self.request('get', '/ops/baselines/', {**filters, 'host_id': self.hosts[1].id})['total'], 0)
+        result = self.request('get', f'/ops/runs/{current.id}/diff/', {'baseline_id': baseline['id']})
+        self.assertEqual(len(result['items']), 1)
+        self.assertEqual(result['items'][0]['host']['id'], self.hosts[0].id)
+        self.assertEqual(result['items'][0]['changes'][-1]['files'],
+                         {'/var/www/edited.php': 'changed', '/var/www/added.php': 'added', '/var/www/removed.php': 'unknown'})
+        target.identity_digest = 'different'
+        target.save(update_fields=['identity_digest'])
+        self.request('get', f'/ops/runs/{current.id}/diff/', {'baseline_id': baseline['id']}, error=True)
+
     def test_run_list_supports_filters_and_page_pagination(self):
         self.create(job='php_environment')
         second = self.create()
@@ -302,7 +329,7 @@ class ProbeTests(SimpleTestCase):
 
     def test_fixed_catalogue_rejects_commands_paths_and_php_injection(self):
         self.assertEqual({job['code'] for job in catalogue.jobs()},
-                         {'linux_inspection', 'php_environment', 'web_environment', 'linux_security'})
+                         {'linux_inspection', 'php_environment', 'web_environment', 'linux_security', 'file_integrity'})
         self.assertNotIn('PRIVATE', catalogue.command('linux_inspection', {}))
         for params in ({'php_version': '74;id'}, {'path': '/etc/shadow'}, {'template': 'custom'}):
             with self.assertRaises(ValueError):

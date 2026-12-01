@@ -8,7 +8,7 @@ from django.db import transaction
 
 from apps.host.models import Group, Host
 from apps.account import access
-from . import catalogue
+from . import catalogue, file_integrity
 from .models import OpsAudit, OpsBaseline, OpsRun, OpsTarget
 
 
@@ -240,6 +240,9 @@ def create_baseline(user, data):
         raise ValueError('基线名称长度为 1–100')
     if target.state != 'success' or not any(x['status'] != 'unknown' for x in target.checks):
         raise ValueError('仅成功采集的目标可创建基线')
+    if run.job == 'file_integrity' and (not target.host_id or not any(
+            check['status'] == 'ok' and (check.get('snapshot') or {}).get('files') for check in target.checks)):
+        raise ValueError('文件基线至少需要一个有文件且完整采集的范围')
     baseline = OpsBaseline.objects.create(name=name.strip(), job=run.job, version=run.version,
                                           params=copy.deepcopy(run.params),
                                           host_snapshot=copy.deepcopy(target.host_snapshot),
@@ -259,10 +262,20 @@ def diff_run(run, baseline_id, user=None):
     before = {x['key']: x for x in baseline.checks}
     items = []
     for target in run.targets.all():
+        if run.job == 'file_integrity' and (
+                not target.host_id or target.host_id != baseline.target.host_id or
+                target.identity_digest != baseline.target.identity_digest):
+            continue
         after = {x['key']: x for x in target.checks}
         changes = []
         for key, label, *_ in catalogue.SCHEMAS[run.job]:
             old, new = before.get(key), after.get(key)
+            if run.job == 'file_integrity':
+                a, b = (old or {}).get('snapshot'), (new or {}).get('snapshot')
+                comparable = target.state == 'success' and file_integrity.valid_snapshot(key, a) and file_integrity.valid_snapshot(key, b)
+                changes.append({'key': key, 'label': label, 'complete': bool(comparable and a['complete'] and b['complete']),
+                                'files': file_integrity.diff_snapshot(a, b) if comparable else {}})
+                continue
             old_known = old and old.get('status') != 'unknown'
             new_known = new and new.get('status') != 'unknown' and target.state == 'success'
             if target.state != 'success' or not old_known:
@@ -274,4 +287,6 @@ def diff_run(run, baseline_id, user=None):
             changes.append({'key': key, 'label': label, 'before': old['value'] if old_known else None,
                             'after': new['value'] if new_known else None, 'state': state})
         items.append({'host': scoped_snapshot(target.host_snapshot, user), 'state': target.state, 'changes': changes})
+    if run.job == 'file_integrity' and not items:
+        raise ValueError('只能与同一台主机的文件基线比较，主机连接信息变化后请保存新基线')
     return {'baseline': baseline_view(baseline, user=user), 'items': items}
