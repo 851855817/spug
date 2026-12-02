@@ -57,7 +57,7 @@ afterEach(() => {act(() => {ReactDOM.unmountComponentAtNode(container);}); conta
 
 test('local list, auto refresh and statistic filters perform GET only', async () => {
   await render(<SSLMonitor/>);
-  expect(container.textContent).toContain('SSL证书巡检'); expect(container.textContent).toContain('app.example.test');
+  expect(container.querySelector('main[aria-label="SSL 监控"]').textContent).toContain('app.example.test');
   expect(container.textContent).toContain('2026-11-05 20:00:00'); expect(http.post).not.toHaveBeenCalled();
   const stat = container.querySelector('[data-stat="expiring"]');
   await act(async () => {stat.click(); await flush();});

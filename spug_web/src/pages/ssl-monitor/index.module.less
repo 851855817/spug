@@ -1,10 +1,7 @@
-.page { padding: 2px 24px 28px; color: var(--kops-text); }
-.heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 17px 0 22px;
-  h1 { font-size: 27px; font-weight: 650; line-height: 1.35; margin: 6px 0 6px; letter-spacing: -.5px; color: var(--kops-text); }
-  p { margin: 0; color: var(--kops-muted); font-size: 12px; }
+.page { flex: 1 0 auto; padding: 0 24px 28px; color: var(--kops-text); }
+.actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 9px; margin-bottom: 12px;
+  :global(.ant-btn) { border-radius: 6px; }
 }
-.eyebrow { font-size: 10px; letter-spacing: 2px; font-weight: 700; color: var(--kops-success); }
-.actions { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; :global(.ant-btn) { border-radius: 6px; } }
 .stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 15px; margin: 0 0 22px; }
 .stat { display: flex; align-items: center; justify-content: space-between; text-align: left; gap: 12px; cursor: pointer; padding: 19px 20px;
   min-height: 112px; border: 1px solid var(--kops-border-soft); border-radius: 9px; background: var(--kops-surface); color: var(--kops-text);
@@ -60,4 +57,4 @@
 .reminderRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--kops-border-soft); font-size: 12px;
   > div { min-width: 0; overflow-wrap: anywhere; } :global(.ant-btn) { flex-shrink: 0; font-size: 11px; } }
 @media (max-width: 1100px) { .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stat { padding: 15px; } }
-@media (max-width: 650px) { .page { padding: 0 12px 20px; } .heading { align-items: flex-start; flex-direction: column; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .stat { padding: 12px; min-height: 100px; } .statIcon { display: none; } .filters { padding: 14px; gap: 9px; } .filters > :global(.ant-select) { flex: 1; min-width: 120px; } .facts { grid-template-columns: 100px minmax(0, 1fr); } }
+@media (max-width: 650px) { .page { padding: 0 12px 20px; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .stat { padding: 12px; min-height: 100px; } .statIcon { display: none; } .filters { padding: 14px; gap: 9px; } .filters > :global(.ant-select) { flex: 1; min-width: 120px; } .facts { grid-template-columns: 100px minmax(0, 1fr); } }

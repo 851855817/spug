@@ -133,10 +133,10 @@ export default function SSLMonitor() {
   if (!allowed || !sameOwner()) return null;
   return <>
     <Breadcrumb><Breadcrumb.Item>首页</Breadcrumb.Item><Breadcrumb.Item>监控中心</Breadcrumb.Item><Breadcrumb.Item>SSL 监控</Breadcrumb.Item></Breadcrumb>
-    <main className={styles.page}>
-      <div className={styles.heading}><div><span className={styles.eyebrow}>SSL CERTIFICATE MONITOR</span><h1>SSL证书巡检</h1><p>掌握网站证书状态，让每一次安全连接持续有效。</p></div>
-        <div className={styles.actions}><Button disabled={!hasPermission('monitor.ssl.configure')} icon={<SettingOutlined/>} onClick={() => setSettings(true)}>来源设置</Button>
-          <Button type="primary" disabled={busy || !targets.length || targets.length > 10 || !targets.every(source => access.canSource(source.key, 'monitor.ssl.collect'))} loading={checking} onClick={() => check(targets.map(source => source.key))}>立即巡检</Button></div>
+    <main className={styles.page} aria-label="SSL 监控">
+      <div className={styles.actions}>
+        <Button disabled={!hasPermission('monitor.ssl.configure')} icon={<SettingOutlined/>} onClick={() => setSettings(true)}>来源设置</Button>
+        <Button type="primary" disabled={busy || !targets.length || targets.length > 10 || !targets.every(source => access.canSource(source.key, 'monitor.ssl.collect'))} loading={checking} onClick={() => check(targets.map(source => source.key))}>立即巡检</Button>
       </div>
       <div className={styles.stats}>{statFilters.map((stat, index) => {const Icon = icons[index]; return <button key={stat.key} data-stat={stat.key} data-tone={stat.tone} className={styles.stat}
         aria-pressed={filters.state === stat.state} onClick={() => filter('state', stat.state)}>
