@@ -23,7 +23,6 @@ jest.mock('antd', () => {
   Form.useWatch = () => '';
   const Input = Object.assign(() => null, {Password: () => null, TextArea: () => null});
   const Modal = props => {capture.modal = props; return <div>{props.children}</div>;};
-  Modal.confirm = jest.fn(props => {capture.confirm = props; return capture.confirmHandle;});
   return {__capture: capture, Form, Input, Modal,
     Button: props => {capture.buttons[props.children] = props; return <button disabled={props.disabled} onClick={props.onClick}>{props.children}</button>;},
     Alert: ({message}) => <div role="alert">{message}</div>, TreeSelect: () => null, Upload: Wrapper,
@@ -46,7 +45,6 @@ beforeEach(() => {
   node = document.createElement('div'); document.body.appendChild(node); grant();
   hostStore.treeData = [{key: 1, value: 1, title: '原组', can_manage: true, children: []}];
   capture.fields = {group_ids: [1], group_id: 1, api_base_url: panel.api_base_url}; capture.buttons = {};
-  capture.confirmHandle = {update: jest.fn(), destroy: jest.fn()};
   capture.form = {getFieldsValue: () => capture.fields, validateFields: jest.fn(() => Promise.resolve(capture.fields)),
     getFieldValue: key => capture.fields[key], setFieldsValue: jest.fn()};
   http.post.mockResolvedValue({});
@@ -93,23 +91,26 @@ test.each(['edit', 'create'])('panel %s rechecks the latest access after asynchr
   expect(http.post).not.toHaveBeenCalled();
 });
 
-test.each(['edit', 'create'])('host static password confirmation rechecks current %s access instead of its original closure', async mode => {
-  http.post.mockResolvedValueOnce('auth fail'); render('host', mode === 'edit');
-  await act(async () => {await capture.modal.onOk();});
-  expect(capture.confirm).toBeDefined(); capture.confirm.content.props.onChange('fixture-password');
-  const confirm = capture.confirm.onOk; http.post.mockClear();
+test.each(['edit', 'create'])('host %s rechecks the latest access after asynchronous validation resolves', async mode => {
+  let resolve;
+  capture.form.validateFields.mockReturnValue(new Promise(done => {resolve = done;}));
+  render('host', mode === 'edit');
+  let pending;
+  act(() => {pending = capture.modal.onOk();});
   grant(mode === 'edit' ? {level: 'read'} : {remaining: 0}); render('host', mode === 'edit');
-  await act(async () => {await confirm();});
+  await act(async () => {resolve(capture.fields); await pending;});
   expect(http.post).not.toHaveBeenCalled();
-  expect(capture.confirmHandle.update).toHaveBeenCalledWith(expect.objectContaining({okButtonProps: {disabled: true}}));
 });
 
-test('the former host password confirmation cannot submit after the form has unmounted', async () => {
-  http.post.mockResolvedValueOnce('auth fail'); render('host');
-  await act(async () => {await capture.modal.onOk();});
-  capture.confirm.content.props.onChange('fixture-password'); const confirm = capture.confirm.onOk;
-  http.post.mockClear(); act(() => {ReactDOM.unmountComponentAtNode(node);});
-  await act(async () => {await confirm();}); expect(http.post).not.toHaveBeenCalled();
+test('pending host validation cannot submit after the form has unmounted', async () => {
+  let resolve;
+  capture.form.validateFields.mockReturnValue(new Promise(done => {resolve = done;}));
+  render('host');
+  let pending;
+  act(() => {pending = capture.modal.onOk();});
+  act(() => {ReactDOM.unmountComponentAtNode(node);});
+  await act(async () => {resolve(capture.fields); await pending;});
+  expect(http.post).not.toHaveBeenCalled();
 });
 
 test('pending panel validation cannot submit after the form has unmounted', async () => {

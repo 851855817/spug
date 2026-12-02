@@ -25,3 +25,17 @@ test('failed cloud import does not claim resources changed', async () => {
   await expect(http.post('/api/host/import/cloud/', {}, {adapter: adapter({error: 'Rejected fixture'})})).rejects.toBe('Rejected fixture');
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test('a multi-step save can defer the resource refresh until the modal is done', async () => {
+  await expect(http.post('/api/baota/', {}, {
+    adapter: adapter({data: {id: 4}}), deferResourceRefresh: true
+  })).resolves.toEqual({id: 4});
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('a save can distinguish an unreadable response from a server validation rejection', async () => {
+  const options = {classifyWriteErrors: true};
+  await expect(http.post('/api/baota/', {}, {...options, adapter: adapter({})})).rejects.toBeInstanceOf(Error);
+  await expect(http.post('/api/baota/', {}, {...options, adapter: adapter({error: 'Invalid group'})}))
+    .rejects.toBe('Invalid group');
+});

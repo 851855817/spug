@@ -19,6 +19,7 @@ import {buildGroupTree} from '../baota/helpers';
 import usePanelLogin from '../baota/usePanelLogin';
 import LinkSettings from '../server-monitor/LinkSettings';
 import {buildServers, filterServers} from './inventory';
+import NewServer from './NewServer';
 
 const types = [
   {value: '', label: '全部接入方式'}, {value: 'host', label: '仅 SSH'},
@@ -143,6 +144,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [group, setGroup] = useState();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [newServer, setNewServer] = useState(false);
   const [panelForm, setPanelForm] = useState(null);
   const [continueWith, setContinueWith] = useState(null);
   const [association, setAssociation] = useState(null);
@@ -218,7 +220,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     const step = continueWith;
     setContinueWith(null);
     refresh();
-    if (step?.createPanel) createPanel(saved);
     if (step?.panel) startLink(step.panel, saved.id);
   }
 
@@ -258,19 +259,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     ...(canHosts ? [{key: 'host', label: 'SSH 分组、导入与验证'}] : []),
     ...(canPanels ? [{key: 'panel', label: '宝塔分组与接入列表'}] : []),
   ];
-  const createChoices = [
-    {key: 'host', label: '仅接入 SSH', reason: hostReason, start: () => createHost()},
-    {key: 'panel', label: '仅接入宝塔', reason: panelReason, start: () => createPanel()},
-    {key: 'both', label: '同时接入 SSH 和宝塔', reason: !canLink ? '需要管理员确认同机关系' : hostReason || panelReason,
-      start: () => createHost({createPanel: true})},
-  ];
-  const createMenu = {
-    items: createChoices.map(({key, label, reason}) => ({key, label, disabled: !!reason, title: reason || undefined})),
-    onClick: ({key}) => {
-      const choice = createChoices.find(item => item.key === key);
-      if (choice && !choice.reason) choice.start();
-    },
-  };
   const chosenPanelGroup = group?.startsWith('panel:') ? Number(group.slice(6)) : undefined;
   const newPanelGroup = panelGroups.find(item => item.id === chosenPanelGroup && (access.is_supper || item.can_manage))?.id ||
     panelGroups.find(item => access.is_supper || item.can_manage)?.id;
@@ -305,9 +293,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
         <TreeSelect aria-label="筛选分组" allowClear placeholder="全部分组" style={{width: 168}} value={group} treeData={filterTree}
           onChange={value => {setGroup(value); setPage(1);}}/>
         <Button icon={<ReloadOutlined/>} onClick={refresh} loading={loading}>刷新</Button>
-        {(canAddHost || canAddPanel) && <Dropdown menu={createMenu} trigger={['click']} disabled={loading}>
-          <Button type="primary" icon={<PlusOutlined/>} disabled={loading}>新增服务器 <DownOutlined/></Button>
-        </Dropdown>}
+        {(canAddHost || canAddPanel) && <Button type="primary" icon={<PlusOutlined/>}
+          disabled={loading} onClick={() => setNewServer(true)}>新增服务器</Button>}
         {access.has('ops.expiry.view') && <Button onClick={() => history.push('/host/expiry')}>到期管理</Button>}
         <Dropdown menu={{items: operations, onClick: ({key}) => history.push(key === 'host' ? '/host/tools' : '/baota/tools')}}>
           <Button>更多 <DownOutlined/></Button>
@@ -373,6 +360,11 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
       </Space>}
     </Drawer>
     {canHosts && hostStore.detailVisible && hosts.some(host => host.id === hostStore.record.id) && <HostDetail/>}
+    {newServer && <NewServer hostGroup={group?.startsWith('host:') && canManageGroup(hostGroups, Number(group.slice(5)), access)
+      ? Number(group.slice(5)) : defaultHostGroup}
+      panelGroups={panelGroups} panelGroup={newPanelGroup} hostReason={hostReason} panelReason={panelReason}
+      canLink={canLink} onCancel={() => setNewServer(false)} onRefresh={refresh}
+      onSaved={() => {setNewServer(false); refresh();}}/>}
     {canHosts && hostStore.formVisible && <HostForm onSaved={saveHost} onCancel={() => setContinueWith(null)}/>}
     {canPanels && panelForm && <PanelForm record={panelForm.record} groups={panelGroups} selectedGroup={newPanelGroup}
       onSaved={savePanel} onChecked={refresh} onGroupCreated={refresh} onCancel={() => setPanelForm(null)}/>}

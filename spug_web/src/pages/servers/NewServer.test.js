@@ -1,0 +1,102 @@
+import React from 'react';
+import ReactDOM from 'react-dom';
+import {act, Simulate} from 'react-dom/test-utils';
+import {http} from 'libs';
+import NewServer from './NewServer';
+
+const mockHost = {prepare: jest.fn(), persist: jest.fn()};
+const mockPanel = {prepare: jest.fn(), persist: jest.fn()};
+jest.mock('libs', () => ({http: {post: jest.fn()}}));
+jest.mock('../host/Form', () => ({controller}) => {
+  require('react').useImperativeHandle(controller, () => mockHost);
+  return <div>SSH 配置</div>;
+});
+jest.mock('../baota/PanelForm', () => ({controller}) => {
+  require('react').useImperativeHandle(controller, () => mockPanel);
+  return <div>宝塔配置</div>;
+});
+
+let node;
+const done = jest.fn();
+beforeAll(() => {
+  window.matchMedia = window.matchMedia || (() => ({matches: false, addListener() {}, removeListener() {}}));
+});
+beforeEach(() => {
+  node = document.createElement('div');
+  document.body.appendChild(node);
+  mockHost.prepare.mockResolvedValue({name: 'server', hostname: '192.0.2.1'});
+  mockPanel.prepare.mockResolvedValue({name: 'server', url: 'https://example.test'});
+  mockHost.persist.mockResolvedValue({id: 1});
+  mockPanel.persist.mockResolvedValue({id: 2});
+  http.post.mockResolvedValue({});
+});
+afterEach(() => {
+  act(() => {ReactDOM.unmountComponentAtNode(node);});
+  node.remove();
+  jest.clearAllMocks();
+});
+const render = async (props = {}) => {
+  await act(async () => {
+    ReactDOM.render(<NewServer panelGroups={[]} hostReason="" panelReason="" canLink
+      onSaved={done} onCancel={jest.fn()} onRefresh={jest.fn()} {...props}/>, node);
+  });
+  act(() => Simulate.change(document.getElementById('server-base_name'), {target: {value: 'server'}}));
+};
+const check = label => act(() => {document.querySelector('input[aria-label="' + label + '"]').click();});
+const save = async () => {
+  const button = [...document.querySelectorAll('.ant-modal-footer button')].find(item => item.classList.contains('ant-btn-primary'));
+  await act(async () => Simulate.click(button));
+};
+test('an optional panel-only configuration never validates or writes SSH', async () => {
+  await render();
+  check('配置宝塔面板');
+  await save();
+  expect(mockPanel.prepare).toHaveBeenCalledWith('server');
+  expect(mockPanel.persist).toHaveBeenCalledTimes(1);
+  expect(mockHost.prepare).not.toHaveBeenCalled();
+  expect(mockHost.persist).not.toHaveBeenCalled();
+  expect(http.post).not.toHaveBeenCalled();
+  expect(done).toHaveBeenCalledTimes(1);
+});
+test('all selected sections must validate before either connection is saved', async () => {
+  mockPanel.prepare.mockRejectedValueOnce({errorFields: []});
+  await render();
+  check('配置 SSH'); check('配置宝塔面板');
+  await save();
+  expect(mockHost.persist).not.toHaveBeenCalled();
+  expect(mockPanel.persist).not.toHaveBeenCalled();
+  expect(done).not.toHaveBeenCalled();
+});
+test('retrying the remaining section does not recreate the successful SSH record', async () => {
+  mockPanel.persist.mockRejectedValueOnce('面板分组已变化');
+  await render();
+  check('配置 SSH'); check('配置宝塔面板');
+  await save();
+  expect(mockHost.persist).toHaveBeenCalledTimes(1);
+  expect(done).not.toHaveBeenCalled();
+  await save();
+  expect(mockHost.persist).toHaveBeenCalledTimes(1);
+  expect(http.post).toHaveBeenCalledWith('/api/baota/monitor/link/', {panel_id: 2, host_id: 1},
+    expect.objectContaining({deferResourceRefresh: true}));
+  expect(done).toHaveBeenCalledTimes(1);
+});
+test('a lost save response blocks blind retry', async () => {
+  mockPanel.persist.mockRejectedValueOnce(new Error('Request error: Network Error'));
+  await render();
+  check('配置宝塔面板');
+  await save();
+  const button = document.querySelector('.ant-modal-footer .ant-btn-primary');
+  expect(button.disabled).toBe(true);
+  expect(document.body.textContent).toContain('保存结果未确认');
+  expect(done).not.toHaveBeenCalled();
+});
+
+test('a successful API response without a record identifier blocks blind retry', async () => {
+  mockPanel.persist.mockResolvedValueOnce({});
+  await render();
+  check('配置宝塔面板');
+  await save();
+  expect(document.querySelector('.ant-modal-footer .ant-btn-primary').disabled).toBe(true);
+  expect(document.body.textContent).toContain('保存结果未确认');
+  expect(done).not.toHaveBeenCalled();
+});
