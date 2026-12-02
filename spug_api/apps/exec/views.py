@@ -165,7 +165,6 @@ class TaskView(View):
                     port=host.port,
                     username=host.username,
                     command=task.command,
-                    pkey=host.private_key,
                     params=json.loads(task.params),
                     term=term,
                     language=get_request_language(request),

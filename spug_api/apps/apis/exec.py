@@ -83,7 +83,6 @@ def trigger(request, template_id):
             port=host.port,
             username=host.username,
             command=template.body,
-            pkey=host.private_key,
             params=params,
             record=True,
             template_id=template.pk,

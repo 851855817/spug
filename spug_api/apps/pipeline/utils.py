@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db import close_old_connections
 from apps.credential.models import Credential
 from apps.host.models import Host
+from apps.host.transport import ssh_command
 from libs.utils import AttrDict, human_datetime, render_str, remove_mount_dir
 from libs.executor import Executor, run_authorized
 from libs.gitlib import RemoteGit
@@ -21,7 +22,6 @@ from concurrent import futures
 from pathlib import Path
 from uuid import uuid4
 import subprocess
-import tempfile
 import shutil
 import shlex
 import time
@@ -410,11 +410,8 @@ class NodeExecutor:
             else:
                 local_path = local_dir + '/'
 
-            with tempfile.NamedTemporaryFile(mode='w') as fp:
-                fp.write(host.private_key)
-                fp.flush()
-
-                command = ['sshfs', '-o', 'ro', '-o', f'ssh_command=ssh -p {host.port} -i {fp.name}', remote_dir, local_dir]
+            with ssh_command(host) as connection:
+                command = ['sshfs', '-o', 'ro', '-o', f'ssh_command={connection}', remote_dir, local_dir]
                 self._authorize()
                 task = run_authorized(command, self._authorize, timeout=30)
                 self._authorize()
@@ -448,16 +445,11 @@ class NodeExecutor:
         self.helper.send_info(key, '开始传输数据\r\n', 'processing')
         try:
             host = self._host(host)
-            with tempfile.NamedTemporaryFile(mode='w') as fp:
-                fp.write(host.private_key)
-                fp.write('\n')
-                fp.flush()
-
+            with ssh_command(host, accept_new_host=True) as connection:
                 options = '-avz --progress -h'
                 # 命令交给控制端本地 bash 执行，路径来自节点配置，必须转义
                 argument = f'{shlex.quote(local_path)} {shlex.quote(f"{host.username}@{host.hostname}:{remote_path}")}'
-                ssh_command = shlex.quote(f'ssh -p {host.port} -o StrictHostKeyChecking=no -i {fp.name}')
-                command = f'rsync {options} -e {ssh_command} {argument}'
+                command = f'rsync {options} -e {shlex.quote(connection)} {argument}'
                 with Executor(authorize=self._authorize) as et:
                     self.rds.set(pid_key, f'local.{et.pid}', 3600)
                     is_success = self.helper.local_exec(key, et, command)

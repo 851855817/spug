@@ -88,7 +88,8 @@ def id_list(value):
 
 def identity(host):
     # Key changes invalidate queued work without retaining credentials in the run.
-    payload = json.dumps([host.id, host.hostname, host.port or 22, host.username, host.private_key],
+    credential = host.pkey if host.uses_password else host.private_key
+    payload = json.dumps([host.id, host.hostname, host.port or 22, host.username, credential],
                          ensure_ascii=True, separators=(',', ':')).encode()
     return hmac.new(settings.SECRET_KEY.encode(), payload, hashlib.sha256).hexdigest()
 

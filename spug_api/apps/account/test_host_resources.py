@@ -379,6 +379,43 @@ class HostResourceTests(TestCase):
         self.assertEqual(Host.objects.get(name='new').pkey, 'unique-private')
         ssh.return_value.__enter__.return_value.add_public_key.assert_called_once_with('unique-public')
 
+    def test_password_login_saves_only_encrypted_credential_and_uses_it_again(self):
+        from cryptography.fernet import Fernet
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        password = ' test-password ! '
+        data = self.form(auth_mode='password', password=password)
+        data.pop('pkey')
+        with TemporaryDirectory() as directory, patch('apps.host.views.SSH') as verify:
+            key = Path(directory) / 'key'
+            key.write_bytes(Fernet.generate_key())
+            with override_settings(BAOTA_KEY_FILE=str(key)):
+                response = self.call('/host/', 'post', data).json()
+                self.assertFalse(response['error'], response)
+                self.assertEqual(response['data']['auth_mode'], 'password')
+                host = Host.objects.get(name='new')
+                self.assertNotIn(password, host.pkey)
+                self.assertNotIn(host.pkey, str(self.call('/host/').json()))
+                self.assertEqual(verify.call_args.kwargs['password'], password)
+                verify.return_value.__enter__.return_value.add_public_key.assert_not_called()
+                with patch('apps.host.models.SSH') as ssh:
+                    host.get_ssh()
+                self.assertEqual(ssh.call_args.kwargs['password'], password)
+                from apps.exec.executors import Job
+                task = self.history(hosts=[host.pk])
+                with patch('apps.exec.executors.SSH') as worker_ssh, patch('apps.exec.executors.get_redis_connection'):
+                    Job(token=task.digest, key=host.pk, name=host.name, hostname=host.hostname,
+                        port=host.port, username=host.username, command='true', interpreter='sh', actor_id=self.a.pk)
+                self.assertEqual(worker_ssh.call_args.kwargs['password'], password)
+                data.update(id=host.pk, keep_password=True)
+                data.pop('password')
+                self.assertFalse(self.call('/host/', 'post', data).json()['error'])
+                self.assertEqual(Host.objects.get(pk=host.pk).pkey, host.pkey)
+                data['hostname'] = '192.0.2.99'
+                verify.reset_mock()
+                self.assert_denied(self.call('/host/', 'post', data))
+                verify.assert_not_called()
+
     @patch('apps.file.views.Host.get_ssh')
     def test_authorized_upload_uses_only_server_issued_ticket(self, ssh):
         store = {}
@@ -709,8 +746,10 @@ class HostResourceTests(TestCase):
                                        host_ids=json.dumps([self.ha.pk]))
         def enter():
             self.a.roles.clear()
-            return MagicMock()
-        with patch('apps.exec.transfer.tempfile.NamedTemporaryFile') as temp, \
+            credential = MagicMock()
+            credential.name = '/tmp/fixture-key'
+            return credential
+        with patch('apps.host.transport.NamedTemporaryFile') as temp, \
                 patch('apps.exec.transfer.subprocess.Popen') as process:
             temp.return_value.__enter__.side_effect = enter
             process.return_value.stdout.read.return_value = b''

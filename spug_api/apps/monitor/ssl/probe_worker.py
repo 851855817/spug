@@ -35,7 +35,7 @@ def main():
         elif payload.get('kind') == 'host':
             from libs.ssh import SSH
             host = SimpleNamespace(get_ssh=lambda: SSH(payload['hostname'], payload['port'],
-                                                       payload['username'], payload['private_key']))
+                                                       payload['username'], **payload['ssh_credentials']))
             raw = _host_transport(host, payload['action'], payload.get('plan'))
             result = _normalize_host(raw) if payload['action'] == 'discover' else _host_result(raw, payload.get('plan'))
         else:

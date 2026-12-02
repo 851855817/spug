@@ -131,7 +131,8 @@ def source_object(key, lock=False):
 
 def config_digest(kind, obj):
     if kind == 'host':
-        fields = [obj.hostname, obj.port, obj.username, obj.private_key, obj.is_verified]
+        credential = obj.pkey if obj.uses_password else obj.private_key
+        fields = [obj.hostname, obj.port, obj.username, credential, obj.is_verified]
     else:
         fields = [obj.api_base_url, obj.api_key_ciphertext, obj.tls_ca, obj.tls_fingerprint,
                   obj.api_config_revision, obj.api_version, obj.api_checked_at]

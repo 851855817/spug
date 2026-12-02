@@ -8,13 +8,14 @@ from libs import json_response, JsonParser, Argument, AttrDict, auth
 from apps.setting.utils import AppSetting
 from apps.account.utils import register_resource_stream
 from apps.account import access
-from apps.host.models import Host, Group
+from apps.host.models import Host, Group, PASSWORD_PREFIX
+from apps.baota.security import encrypt_secret, SecretError
 from apps.host.utils import batch_sync_host, _sync_host_extend
 from apps.app.models import Deploy
 from apps.schedule.models import Task
 from apps.monitor.models import Detection
 from apps.exec.models import ExecTemplate
-from libs.ssh import SSH, AuthenticationException
+from libs.ssh import SSH, AuthenticationException, SSHException
 from libs.locale import translate, translate_choice
 from paramiko.ssh_exception import BadAuthenticationType
 from openpyxl import load_workbook, Workbook
@@ -45,8 +46,12 @@ class HostView(View):
             Argument('port', type=int, help='请输入SSH端口'),
             Argument('pkey', required=False),
             Argument('keep_pkey', type=bool, default=False),
+            Argument('auth_mode', required=False, filter=lambda value: value in ('key', 'password')),
+            Argument('keep_password', type=bool, default=False),
             Argument('desc', required=False),
-            Argument('password', required=False),
+            Argument('password', required=False, strip=False,
+                     filter=lambda value: isinstance(value, str) and len(value) <= 4096 and
+                     not any(char in value for char in '\x00\r\n')),
         ).parse(request.body)
         if error is None:
             request.user = access.require(request.user, 'host.host.edit' if form.id else 'host.host.add')
@@ -67,19 +72,30 @@ class HostView(View):
                 elif selected_groups:
                     access.require_groups(request.user, 'host', selected_groups, manage=True)
             authorize_groups(existing, form.group_ids)
+            auth_mode = form.pop('auth_mode')
+            keep_password = form.pop('keep_password')
+            same_endpoint = existing is not None and (existing.port or 22) == form.port and all(
+                getattr(existing, field) == form[field] for field in ('hostname', 'username'))
             # 前端拿不到已保存的私钥，编辑时用 keep_pkey 表示沿用原独立密钥；不传 pkey 且不保留则清除
             keep_pkey = form.pop('keep_pkey')
+            if existing and existing.uses_password and auth_mode is None:
+                return json_response(error='请刷新页面后选择 SSH 登录方式')
+            if form.pkey and (not isinstance(form.pkey, str) or form.pkey.startswith(PASSWORD_PREFIX)):
+                return json_response(error='SSH 私钥格式无效')
             if form.id and keep_pkey and not form.pkey:
+                if existing.uses_password:
+                    return json_response(error='请提供 SSH 私钥或选择平台密钥')
                 form.pkey = existing.pkey
-            same_endpoint = existing is not None and all(
-                getattr(existing, field) == form[field] for field in ('hostname', 'port', 'username'))
+            if (auth_mode == 'password' and (form.pkey or keep_pkey) or
+                    auth_mode == 'key' and (form.password or keep_password)):
+                return json_response(error='请选择一种 SSH 登录方式')
             legacy_global = bool(existing and existing.created_by.is_supper and not existing.pkey and same_endpoint)
             # Ordinary managers may retain a legacy global connection at its
             # existing endpoint. An ordinary actor using a password installs an independent key.
             allow_global = bool(request.user.is_supper and (existing is None or existing.created_by.is_supper)
                                 or legacy_global and not form.password)
-            uses_global = allow_global and not form.pkey
-            if not allow_global and not form.pkey and not form.password:
+            uses_global = allow_global and not form.pkey and auth_mode != 'password'
+            if auth_mode != 'password' and not allow_global and not form.pkey and not form.password:
                 return json_response(error='请提供独立 SSH 密钥或登录密码')
             selected_groups = form.group_ids
             def authorize_verify():
@@ -89,7 +105,26 @@ class HostView(View):
                 authorize_groups(existing, selected_groups)
                 if form.id:
                     access.require_resources(request.user, 'host', [form.id], manage=True)
-            if not _do_host_verify(form, allow_global=allow_global, authorize=authorize_verify):
+            if auth_mode == 'password':
+                if keep_password and (form.password or not same_endpoint or not existing.uses_password):
+                    return json_response(error='修改 SSH 连接地址或账户后，请重新输入密码')
+                if not form.password and not keep_password:
+                    return json_response(error='请输入 SSH 密码')
+                try:
+                    password = existing.ssh_credentials()['password'] if keep_password else form.password
+                    encrypted = existing.pkey if keep_password else PASSWORD_PREFIX + encrypt_secret(password)
+                except SecretError:
+                    return json_response(error='SSH 密码加密配置不可用，请联系管理员')
+                try:
+                    authorize_verify()
+                    with SSH(form.hostname, form.port, form.username, password=password, authorize=authorize_verify) as ssh:
+                        ssh.ping()
+                except (BadAuthenticationType, AuthenticationException):
+                    return json_response(error='SSH 密码认证失败，请检查密码和服务端认证设置')
+                except (OSError, SSHException):
+                    return json_response(error='SSH 连接失败，请检查地址、端口和服务状态')
+                form.pkey = encrypted
+            elif not _do_host_verify(form, allow_global=allow_global, authorize=authorize_verify):
                 return json_response('auth fail')
             form.pop('password', None)
 
@@ -100,7 +135,10 @@ class HostView(View):
             with access.quota_guard([request.user.pk], actor=request.user):
                 authorize_verify()
                 if form.id:
-                    host = access.require_resources(request.user, 'host', [form.id], manage=True).get()
+                    host = access.require_resources(request.user, 'host', [form.id], manage=True).select_for_update().get()
+                    if auth_mode == 'password' and (host.pkey, host.hostname, host.port, host.username) != (
+                            existing.pkey, existing.hostname, existing.port, existing.username):
+                        return json_response(error='SSH 连接配置已变化，请刷新后重试')
                     authorize_groups(host, group_ids)
                     Host.objects.filter(pk=host.pk).update(is_verified=True, **form)
                     host.refresh_from_db()

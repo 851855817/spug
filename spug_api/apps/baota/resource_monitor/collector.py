@@ -284,7 +284,7 @@ def collect_host(host):
         raise CollectorError('host_unverified')
     try:
         return run_worker({'kind': 'host', 'hostname': host.hostname, 'port': host.port or 22,
-                           'username': host.username, 'private_key': host.private_key})
+                           'username': host.username, 'ssh_credentials': host.ssh_credentials()})
     except CollectorError:
         raise
     except PermissionError:

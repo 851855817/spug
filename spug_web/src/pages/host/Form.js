@@ -5,8 +5,8 @@
  */
 import React, { useState, useEffect, useRef } from 'react';
 import { observer } from 'mobx-react';
-import { ExclamationCircleOutlined, UploadOutlined } from '@ant-design/icons';
-import { Modal, Form, Input, TreeSelect, Button, Upload, Alert, message } from 'antd';
+import { UploadOutlined } from '@ant-design/icons';
+import { Modal, Form, Input, TreeSelect, Button, Upload, Alert, Radio, message } from 'antd';
 import { http, X_TOKEN, t } from 'libs';
 import store from './store';
 import styles from './index.module.less';
@@ -17,22 +17,17 @@ export default observer(function ({onSaved, onCancel} = {}) {
   const access = useResourceAccess();
   const latestAccess = useRef(access);
   latestAccess.current = access;
-  const passwordModal = useRef();
   const canChangeGroups = canChangeResourceGroups(access, 'host', store.record.id);
   const saveReason = saveBlockReason(access, store.record.id);
   const [form] = Form.useForm();
+  const [authMode, setAuthMode] = useState(store.record.auth_mode || 'key');
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [fileList, setFileList] = useState([]);
 
   useEffect(() => () => {
     latestAccess.current = null;
-    if (passwordModal.current) passwordModal.current.destroy();
   }, []);
-
-  useEffect(() => {
-    if (passwordModal.current) passwordModal.current.update({okButtonProps: {disabled: !!saveReason}, title: saveReason || t('首次验证请输入密码')});
-  }, [saveReason]);
 
   useEffect(() => {
     if (store.record.has_pkey) {
@@ -62,32 +57,30 @@ export default observer(function ({onSaved, onCancel} = {}) {
   }
 
   function handleSubmit() {
-    const formData = {...form.getFieldsValue(), id: store.record.id};
+    const {password, ...fields} = form.getFieldsValue();
+    const formData = {...fields, id: store.record.id, auth_mode: authMode};
     if (!allowSave(formData)) return;
-    setLoading(true);
-    const file = fileList[0];
-    if (file && file.data) {
-      formData['pkey'] = file.data;
-    } else if (file && file.keep) {
-      formData['keep_pkey'] = true;
+    if (authMode === 'password') {
+      const saved = store.record;
+      if (password) {
+        formData.password = password;
+      } else if (saved.auth_mode === 'password' &&
+        String(saved.port || 22) === String(formData.port) &&
+        saved.hostname === formData.hostname?.trim() && saved.username === formData.username?.trim()) {
+        formData.keep_password = true;
+      } else {
+        return message.error(t('请输入 SSH 密码'));
+      }
+    } else {
+      const file = fileList[0];
+      if (file?.data) formData.pkey = file.data;
+      else if (file?.keep) formData.keep_pkey = true;
     }
+    setLoading(true);
     http.post('/api/host/', formData)
       .then(res => {
         if (res === 'auth fail') {
-          setLoading(false)
-          if (formData.pkey || formData.keep_pkey) {
-            message.error(t('独立密钥认证失败'))
-          } else {
-            if (!allowSave(formData)) return;
-            const onChange = v => formData.password = v;
-            passwordModal.current = Modal.confirm({
-              icon: <ExclamationCircleOutlined/>,
-              title: t('首次验证请输入密码'),
-              content: <ConfirmForm username={formData.username} onChange={onChange}/>,
-              okButtonProps: {disabled: false},
-              onOk: () => handleConfirm(formData),
-            })
-          }
+          message.error(t('SSH 密钥认证失败，请检查目标服务器是否已授权对应公钥'));
         } else {
           message.success(t('验证成功'));
           store.formVisible = false;
@@ -95,31 +88,8 @@ export default observer(function ({onSaved, onCancel} = {}) {
           store.fetchExtend(res.id)
           if (onSaved) onSaved(res);
         }
-      }, () => setLoading(false))
+      }, () => {}).finally(() => {if (latestAccess.current) setLoading(false);});
   }
-
-  function handleConfirm(formData) {
-    if (!allowSave(formData)) return;
-    if (formData.password) {
-      return http.post('/api/host/', formData)
-        .then(res => {
-          message.success(t('验证成功'));
-          store.formVisible = false;
-          store.fetchRecords();
-          store.fetchExtend(res.id)
-          if (onSaved) onSaved(res);
-        })
-    }
-    message.error(t('请输入授权密码'))
-  }
-
-  const ConfirmForm = (props) => (
-    <Form layout="vertical" style={{marginTop: 24}}>
-      <Form.Item required label={t('授权密码')} extra={t('用户 {} 的密码， 该密码仅做首次验证使用，不会存储该密码。', props.username)}>
-        <Input.Password onChange={e => props.onChange(e.target.value)}/>
-      </Form.Item>
-    </Form>
-  )
 
   function handleUploadChange(v) {
     if (v.fileList.length === 0) {
@@ -127,7 +97,7 @@ export default observer(function ({onSaved, onCancel} = {}) {
     }
   }
 
-  function handleUpload(file, fileList) {
+  function handleUpload(file) {
     setUploading(true);
     const formData = new FormData();
     formData.append('file', file);
@@ -136,6 +106,7 @@ export default observer(function ({onSaved, onCancel} = {}) {
         file.data = res;
         setFileList([file])
       })
+      .catch(() => {})
       .finally(() => setUploading(false))
     return false
   }
@@ -150,10 +121,10 @@ export default observer(function ({onSaved, onCancel} = {}) {
       okText={t('验证')}
       onCancel={() => {store.formVisible = false; if (onCancel) onCancel();}}
       confirmLoading={loading}
-      okButtonProps={{disabled: !!saveReason}}
+      okButtonProps={{disabled: !!saveReason || uploading}}
       onOk={handleSubmit}>
       {saveReason && <Alert showIcon type="warning" message={saveReason} style={{marginBottom: 16}}/>}
-      <Form form={form} labelCol={{span: 5}} wrapperCol={{span: 17}} initialValues={info}>
+      <Form form={form} labelCol={{span: 5}} wrapperCol={{span: 17}} initialValues={{...info, port: info.port || 22}}>
         <Form.Item required name="group_ids" label={t('主机分组')}
                    extra={!canChangeGroups ? t('管理员分配的资源保留原分组；改组需由资源归属账号或管理员操作。') : undefined}>
           <TreeSelect
@@ -178,17 +149,28 @@ export default observer(function ({onSaved, onCancel} = {}) {
             <Input addonBefore="-p" placeholder={t('端口')}/>
           </Form.Item>
         </Form.Item>
-        <Form.Item label={t('独立密钥')} extra={t('默认使用全局密钥，如果上传了独立密钥（私钥）则优先使用该密钥。')}>
+        <Form.Item label={t('登录方式')} required>
+          <Radio.Group value={authMode} disabled={loading || uploading} onChange={event => setAuthMode(event.target.value)}>
+            <Radio value="key">{t('密钥')}</Radio>
+            <Radio value="password">{t('密码')}</Radio>
+          </Radio.Group>
+        </Form.Item>
+        {authMode === 'password' ? <Form.Item name="password" label={t('SSH 密码')} preserve={false}
+          required={info.auth_mode !== 'password'}
+          extra={info.auth_mode === 'password' ? t('留空沿用已保存的密码。更改连接地址、端口或用户后需重新输入。')
+            : t('密码加密保存，平台后续使用此密码连接。')}>
+          <Input.Password autoComplete="new-password" maxLength={4096} placeholder={info.auth_mode === 'password'
+            ? t('已设置，留空不修改') : t('请输入 SSH 密码')}/>
+        </Form.Item> : <Form.Item label={t('独立密钥')}
+          extra={access.is_supper ? t('上传私钥，或使用已在目标用户下授权的平台密钥。')
+            : t('上传已在目标用户下授权的独立私钥。')}>
           <Upload name="file" fileList={fileList} headers={{'X-Token': X_TOKEN}} beforeUpload={handleUpload}
                   onChange={handleUploadChange}>
             {fileList.length === 0 ? <Button loading={uploading} icon={<UploadOutlined/>}>{t('点击上传')}</Button> : null}
           </Upload>
-        </Form.Item>
+        </Form.Item>}
         <Form.Item name="desc" label={t('备注信息')}>
           <Input.TextArea placeholder={t('请输入主机备注信息')}/>
-        </Form.Item>
-        <Form.Item wrapperCol={{span: 17, offset: 5}}>
-          <Alert showIcon type="info" message={t('首次验证时需要输入登录用户名对应的密码，该密码会用于配置SSH密钥认证，不会存储该密码。')}/>
         </Form.Item>
       </Form>
     </Modal>

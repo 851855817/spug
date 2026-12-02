@@ -405,7 +405,7 @@ def _host_payload(host, action, plan=None):
         raise CollectorError('host_unverified')
     try:
         return {'kind': 'host', 'action': action, 'hostname': host.hostname, 'port': host.port or 22,
-                'username': host.username, 'private_key': host.private_key, 'plan': plan}
+                'username': host.username, 'ssh_credentials': host.ssh_credentials(), 'plan': plan}
     except Exception:
         raise CollectorError('collection_failed') from None
 

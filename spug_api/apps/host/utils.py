@@ -316,6 +316,12 @@ def _sync_authorized_host(host, password, user_id, permission, host_ids=None):
             access.require(user_id, permission)
             access.require_resources(user_id, 'host', host_ids or [host.pk], manage=True)
     authorize()
+    if host.uses_password:
+        with host.get_ssh(authorize=authorize) as ssh:
+            result = _sync_host_extend(host, ssh=ssh, authorize=authorize)
+        authorize()
+        Host.objects.filter(pk=host.pk, pkey=host.pkey).update(is_verified=True)
+        return result
     private_key = public_key = None
     if not host.pkey:
         if host.created_by.is_supper:

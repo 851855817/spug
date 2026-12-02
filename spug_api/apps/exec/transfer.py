@@ -10,6 +10,7 @@ from apps.account.utils import has_host_perm
 from apps.account.utils import require_owned_task
 from apps.account import access
 from apps.host.models import Host
+from apps.host.transport import ssh_command
 from libs import json_response, JsonParser, Argument, auth
 from libs.utils import str_decode, human_seconds_time, remove_mount_dir
 from libs.validators import path_validator
@@ -17,7 +18,6 @@ from libs.locale import get_request_language, translate_console
 from concurrent import futures
 from threading import Thread
 import subprocess
-import tempfile
 import shlex
 import uuid
 import json
@@ -72,11 +72,9 @@ class TransferView(View):
                             return json_response(error='数据源路径必须为该主机上已存在的目录')
                     created = True
                     os.makedirs(base_dir)
-                    with tempfile.NamedTemporaryFile(mode='w') as fp:
-                        fp.write(host.private_key)
-                        fp.flush()
+                    with ssh_command(host) as connection:
                         target = f'{host.username}@{host.hostname}:{path}'
-                        command = ['sshfs', '-o', 'ro', '-o', f'ssh_command=ssh -p {host.port} -i {fp.name}', target, base_dir]
+                        command = ['sshfs', '-o', 'ro', '-o', f'ssh_command={connection}', target, base_dir]
                         try:
                             authorize()
                             task = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -162,14 +160,10 @@ def _do_sync(rds, task, host, language='zh'):
     require_owned_task(task.user_id, task, 'exec.transfer.do')
     token = task.digest
     rds.publish(token, json.dumps({'key': host.id, 'data': '\r\n\x1b[36m### Executing ...\x1b[0m\r\n'}))
-    with tempfile.NamedTemporaryFile(mode='w') as fp:
-        fp.write(host.private_key)
-        fp.write('\n')
-        fp.flush()
-
+    with ssh_command(host, accept_new_host=True) as connection:
         flag = time.time()
         options = ['-azv', '--progress'] if task.host_id else ['-rzv', '--progress']
-        command = ['rsync', *options, '-h', '-e', f'ssh -p {host.port} -o StrictHostKeyChecking=no -i {fp.name}',
+        command = ['rsync', *options, '-h', '-e', connection,
                    f'{task.src_dir}/', f'{host.username}@{host.hostname}:{task.dst_dir}']
         require_owned_task(task.user_id, task, 'exec.transfer.do')
         task = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

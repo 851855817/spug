@@ -20,8 +20,8 @@ def exec_worker_handler(job):
 
 
 class Job:
-    def __init__(self, token, key, name, hostname, port, username, pkey, command, interpreter, params=None,
-                 term=None, language='zh', record=False, actor_id=None, template_id=None):
+    def __init__(self, token, key, name, hostname, port, username, command, interpreter, params=None,
+                 term=None, language='zh', record=False, actor_id=None, template_id=None, pkey=None):
         from apps.exec.models import ExecHistory, ExecTemplate
         self.token, self.key = token, key
         self.task = ExecHistory.objects.filter(digest=token).first()
@@ -43,8 +43,8 @@ class Job:
         else:
             raise access.AccessDenied('缺少有效执行归属')
         host = access.require_resources(self.actor_id, 'host', [key], manage=True).get()
-        self.ssh = SSH(host.hostname, host.port, host.username, host.private_key, term=term,
-                       authorize=self._authorize)
+        self.ssh = SSH(host.hostname, host.port or 22, host.username, term=term,
+                       authorize=self._authorize, **host.ssh_credentials())
         self.key = key
         self.command = self._handle_command(command, interpreter)
         self.token = token

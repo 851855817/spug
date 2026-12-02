@@ -6,8 +6,10 @@ from libs import ModelMixin, human_datetime
 from apps.account.models import User
 from apps.setting.utils import AppSetting
 from libs.ssh import SSH
+from apps.baota.security import decrypt_secret
 import json
 
+PASSWORD_PREFIX = 'ssh-password:v1:'
 
 class Host(models.Model, ModelMixin):
     name = models.CharField(max_length=100)
@@ -21,24 +23,39 @@ class Host(models.Model, ModelMixin):
     created_by = models.ForeignKey(User, models.PROTECT, related_name='+')
 
     @property
+    def uses_password(self):
+        return bool(self.pkey and self.pkey.startswith(PASSWORD_PREFIX))
+
+    @property
     def private_key(self):
+        if self.uses_password:
+            raise ValueError('此主机使用 SSH 密码认证')
         if self.pkey:
             return self.pkey
         if self.created_by.is_supper:
             return AppSetting.get('private_key')
         raise ValueError('请先使用独立 SSH 密钥或登录密码验证主机')
 
+    def ssh_credentials(self):
+        if self.uses_password:
+            return {'password': decrypt_secret(self.pkey[len(PASSWORD_PREFIX):])}
+        return {'pkey': self.private_key}
+
     def get_ssh(self, pkey=None, default_env=None, authorize=None):
         authorize = authorize if authorize is not None else getattr(self, 'resource_guard', None)
         if authorize is not None:
             authorize()
-        pkey = pkey or self.private_key
-        return SSH(self.hostname, self.port, self.username, pkey, default_env=default_env, authorize=authorize)
+        if self.uses_password:
+            return SSH(self.hostname, self.port or 22, self.username, default_env=default_env,
+                       authorize=authorize, **self.ssh_credentials())
+        return SSH(self.hostname, self.port or 22, self.username, pkey or self.private_key,
+                   default_env=default_env, authorize=authorize)
 
     def to_view(self):
         # 独立密钥只在服务端使用，任何接口都不返回私钥原文
         tmp = self.to_dict(excludes=('pkey',))
-        tmp['has_pkey'] = bool(self.pkey)
+        tmp['has_pkey'] = bool(self.pkey) and not self.uses_password
+        tmp['auth_mode'] = 'password' if self.uses_password else 'key'
         if hasattr(self, 'hostextend'):
             tmp.update(self.hostextend.to_view())
         tmp['group_ids'] = []

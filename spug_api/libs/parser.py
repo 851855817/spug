@@ -13,7 +13,7 @@ class ParseError(BaseException):
 
 # 需要校验的参数对象
 class Argument:
-    def __init__(self, name, default=None, handler=None, required=True, type=None, filter=None, help=None):
+    def __init__(self, name, default=None, handler=None, required=True, type=None, filter=None, help=None, strip=True):
         self.name = name
         self.default = default
         self.type = type
@@ -21,6 +21,7 @@ class Argument:
         self.filter = filter
         self.help = help
         self.handler = handler
+        self.strip = strip
         if not isinstance(self.name, str):
             raise TypeError('Argument name must be string')
         if filter and not callable(self.filter):
@@ -62,7 +63,7 @@ class Argument:
                     self.help or 'Value Error: %s filter check failed' % self.name)
         if self.handler:
             value = self.handler(value)
-        if isinstance(value, str):
+        if self.strip and isinstance(value, str):
             value = value.strip()
         return value
 

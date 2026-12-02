@@ -348,7 +348,8 @@ class ProbeTests(SimpleTestCase):
             parse_probe('linux_inspection', {'values': {'cpu_count': 'SECRET'}})
 
     def test_ssh_errors_have_safe_categories_and_no_raw_exception(self):
-        host = Mock(hostname='host.example', port=22, username='root', private_key='PRIVATE')
+        host = Mock(hostname='host.example', port=22, username='root',
+                    ssh_credentials=Mock(return_value={'pkey': 'PRIVATE'}))
         for exception, category in ((AuthenticationException('SECRET'), 'ssh_auth'),
                                     (socket.timeout('SECRET'), 'timeout'), (OSError('SECRET'), 'connection')):
             with self.subTest(category=category), patch('apps.ops.runner.SSH.load_pkey', return_value=Mock()), \
@@ -361,7 +362,8 @@ class ProbeTests(SimpleTestCase):
                 self.assertNotIn('SECRET', str(raised.exception))
 
     def test_ssh_output_cap_and_fixed_probe_command(self):
-        host = Mock(hostname='host.example', port=22, username='root', private_key='PRIVATE')
+        host = Mock(hostname='host.example', port=22, username='root',
+                    ssh_credentials=Mock(return_value={'pkey': 'PRIVATE'}))
         with patch('apps.ops.runner.SSH.load_pkey', return_value=Mock()), \
                 patch('apps.ops.runner._connect_socket', return_value=Mock()), \
                 patch('apps.ops.runner.SSHClient') as factory:
@@ -377,7 +379,8 @@ class ProbeTests(SimpleTestCase):
             self.assertLessEqual(factory.return_value.connect.call_args.kwargs['timeout'], 10)
 
     def test_eof_without_exit_status_is_bounded_by_overall_deadline(self):
-        host = Mock(hostname='host.example', port=22, username='root', private_key='PRIVATE')
+        host = Mock(hostname='host.example', port=22, username='root',
+                    ssh_credentials=Mock(return_value={'pkey': 'PRIVATE'}))
         with patch('apps.ops.runner.SSH.load_pkey', return_value=Mock()), \
                 patch('apps.ops.runner._connect_socket', return_value=Mock()), \
                 patch('apps.ops.runner.time.monotonic', side_effect=range(200)), \
@@ -392,7 +395,8 @@ class ProbeTests(SimpleTestCase):
             channel.recv_exit_status.assert_not_called()
 
     def test_deadline_watchdog_closes_blocked_exec_request(self):
-        host = Mock(hostname='host.example', port=22, username='root', private_key='PRIVATE')
+        host = Mock(hostname='host.example', port=22, username='root',
+                    ssh_credentials=Mock(return_value={'pkey': 'PRIVATE'}))
         released = threading.Event()
         with patch('apps.ops.runner.SSH.load_pkey', return_value=Mock()), \
                 patch('apps.ops.runner._connect_socket', return_value=Mock()), \
@@ -409,7 +413,8 @@ class ProbeTests(SimpleTestCase):
             self.assertTrue(factory.return_value.close.called)
 
     def test_cleanup_errors_do_not_expose_secrets_or_replace_safe_category(self):
-        host = Mock(hostname='host.example', port=22, username='root', private_key='PRIVATE')
+        host = Mock(hostname='host.example', port=22, username='root',
+                    ssh_credentials=Mock(return_value={'pkey': 'PRIVATE'}))
         with patch('apps.ops.runner.SSH.load_pkey', return_value=Mock()), \
                 patch('apps.ops.runner._connect_socket', return_value=Mock()), \
                 patch('apps.ops.runner.SSHClient') as factory:
@@ -420,7 +425,8 @@ class ProbeTests(SimpleTestCase):
             self.assertEqual(raised.exception.category, 'ssh_auth')
 
     def test_dependency_and_valid_output_are_parsed_without_raw_output(self):
-        host = Mock(hostname='host.example', port=22, username='root', private_key='PRIVATE')
+        host = Mock(hostname='host.example', port=22, username='root',
+                    ssh_credentials=Mock(return_value={'pkey': 'PRIVATE'}))
         with patch('apps.ops.runner.SSH.load_pkey', return_value=Mock()), \
                 patch('apps.ops.runner._connect_socket', return_value=Mock()), \
                 patch('apps.ops.runner.SSHClient') as factory:

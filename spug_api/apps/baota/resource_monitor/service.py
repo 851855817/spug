@@ -443,7 +443,7 @@ def sample(user, data):
                 resources.require_resources(user, 'panel' if pref.panel_id else 'host',
                                             [pref.panel_id or pref.host_id], manage=True)
                 if pref.host_id:
-                    pref.host.private_key  # Enforce the shared credential policy before transport.
+                    pref.host.ssh_credentials()  # Enforce the shared credential policy before transport.
                 def authorize():
                     resources.require(user, 'monitor.server.collect')
                     fresh = _current(user, key)

@@ -25,7 +25,7 @@ def main():
         elif payload['kind'] == 'host':
             from libs.ssh import SSH
             host = SimpleNamespace(get_ssh=lambda: SSH(payload['hostname'], payload['port'],
-                                                       payload['username'], payload['private_key']))
+                                                       payload['username'], **payload['ssh_credentials']))
             metrics = _collect_host(host)
         else:
             raise CollectorError('collection_failed')

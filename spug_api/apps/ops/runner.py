@@ -189,11 +189,13 @@ def run_probe(host, job, params):
     watchdog.start()
     try:
         authorize()
-        key = host.private_key
-        if not isinstance(key, str) or not key or len(key.encode()) > 32768:
-            raise ProbeError('ssh_auth', reason='key')
         try:
-            private_key = SSH.load_pkey(key)
+            credentials = host.ssh_credentials()
+            if 'pkey' in credentials:
+                key = credentials['pkey']
+                if not isinstance(key, str) or not key or len(key.encode()) > 32768:
+                    raise ValueError('Invalid SSH key')
+                credentials = {'pkey': SSH.load_pkey(key)}
         except (ValueError, SSHException):
             raise ProbeError('ssh_auth', reason='key') from None
         phase = 'connect'
@@ -203,9 +205,9 @@ def run_probe(host, job, params):
         client.set_missing_host_key_policy(AutoAddPolicy())
         authorize()
         client.connect(hostname=host.hostname, port=host.port or 22, username=host.username,
-                       pkey=private_key, sock=stream, timeout=_remaining(deadline),
+                       sock=stream, timeout=_remaining(deadline),
                        auth_timeout=_remaining(deadline), banner_timeout=_remaining(deadline),
-                       allow_agent=False, look_for_keys=False)
+                       allow_agent=False, look_for_keys=False, **credentials)
         authorize()
         transport = client.get_transport()
         if not transport or not transport.is_active():
