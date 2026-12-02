@@ -83,3 +83,27 @@ test('setting only the API key submits the inferred login origin', async () => {
     id: 101, api_base_url: 'https://panel.example:8888', api_key: 'Disposable-test-only-key',
   }));
 });
+
+test('a first panel can create its group in the form and save without SSH or API configuration', async () => {
+  const onSaved = jest.fn();
+  http.post.mockImplementation(path => Promise.resolve(path === '/api/baota/group/'
+    ? {id: 11, name: '生产环境', parent_id: null} : {id: 22}));
+  act(() => {
+    ReactDOM.render(<PanelForm record={{}} groups={[]} onGroupCreated={jest.fn()}
+      onSaved={onSaved} onCancel={jest.fn()}/>, container);
+  });
+  change('name', '生产面板');
+  change('url', 'https://one.example:8888/entry');
+  change('username', 'fixture');
+  change('password', 'fixture-only');
+  change('new_panel_group_name', '生产环境');
+  const create = [...document.querySelectorAll('button')].find(button => button.textContent === '创建分组');
+  await act(async () => {Simulate.click(create);});
+  const save = [...document.querySelectorAll('.ant-modal-footer button')].find(button => button.textContent.includes('保'));
+  await act(async () => {Simulate.click(save);});
+  expect(http.post.mock.calls.map(([path]) => path)).toEqual(['/api/baota/group/', '/api/baota/']);
+  expect(http.post).toHaveBeenLastCalledWith('/api/baota/', expect.objectContaining({
+    group_id: 11, url: 'https://one.example:8888/entry', password: 'fixture-only', api_base_url: '',
+  }));
+  expect(onSaved).toHaveBeenCalledWith({id: 22});
+});

@@ -143,6 +143,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [group, setGroup] = useState();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [chooseAccess, setChooseAccess] = useState(false);
   const [panelForm, setPanelForm] = useState(null);
   const [continueWith, setContinueWith] = useState(null);
   const [association, setAssociation] = useState(null);
@@ -150,9 +151,15 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const panelMonitor = useResourceMonitorContext('panel');
   const canLink = access.is_supper && canHosts && canPanels;
   const defaultHostGroup = firstManageableGroup(hostGroups, access);
-  const canCreateHost = canHosts && access.canAdd && access.has('host.host.add') && !!defaultHostGroup;
-  const canCreatePanel = canPanels && access.canAdd && access.has('baota.panel.add') &&
-    panelGroups.some(item => access.is_supper || item.can_manage);
+  const canAddHost = canHosts && access.has('host.host.add');
+  const canAddPanel = canPanels && access.has('baota.panel.add');
+  const quotaReason = access.canAdd ? '' : '服务器额度不足，请联系管理员';
+  const hostReason = !canAddHost ? '需要新增 SSH 主机权限'
+    : quotaReason || (!defaultHostGroup ? '需要可管理的 SSH 分组' : '');
+  const panelGroupAvailable = panelGroups.some(item => access.is_supper || item.can_manage);
+  const panelReason = !canAddPanel ? '需要新增宝塔面板权限'
+    : quotaReason || (failures.includes('宝塔') ? '宝塔分组读取失败，请先刷新' : '') ||
+      (!panelGroupAvailable && !access.has('baota.group.manage') ? '需要可管理的宝塔分组，请联系管理员' : '');
   const groups = [
     ...groupedTree(hostGroups, 'host'), ...groupedTree(buildGroupTree(panelGroups), 'panel'),
   ];
@@ -252,10 +259,11 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     ...(canHosts ? [{key: 'host', label: 'SSH 分组、导入与验证'}] : []),
     ...(canPanels ? [{key: 'panel', label: '宝塔分组与接入列表'}] : []),
   ];
-  const createItems = [
-    ...(canHosts && access.has('host.host.add') ? [{key: 'host', label: '接入 SSH', disabled: !canCreateHost}] : []),
-    ...(canPanels && access.has('baota.panel.add') ? [{key: 'panel', label: '接入宝塔', disabled: !canCreatePanel}] : []),
-    ...(canLink ? [{key: 'both', label: '接入 SSH 和宝塔', disabled: !canCreateHost || !canCreatePanel}] : []),
+  const createChoices = [
+    {label: '仅接入 SSH', reason: hostReason, start: () => createHost()},
+    {label: '仅接入宝塔', reason: panelReason, start: () => createPanel()},
+    {label: '同时接入 SSH 和宝塔', reason: !canLink ? '需要管理员确认同机关系' : hostReason || panelReason,
+      start: () => createHost({createPanel: true})},
   ];
   const chosenPanelGroup = group?.startsWith('panel:') ? Number(group.slice(6)) : undefined;
   const newPanelGroup = panelGroups.find(item => item.id === chosenPanelGroup && (access.is_supper || item.can_manage))?.id ||
@@ -291,12 +299,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
         <TreeSelect aria-label="筛选分组" allowClear placeholder="全部分组" style={{width: 168}} value={group} treeData={filterTree}
           onChange={value => {setGroup(value); setPage(1);}}/>
         <Button icon={<ReloadOutlined/>} onClick={refresh} loading={loading}>刷新</Button>
-        {createItems.length > 0 && <Dropdown menu={{items: createItems, onClick: ({key}) => {
-          if (key === 'panel') createPanel();
-          else createHost(key === 'both' ? {createPanel: true} : null);
-        }}}>
-          <Button type="primary" icon={<PlusOutlined/>}>新增服务器 <DownOutlined/></Button>
-        </Dropdown>}
+        {(canAddHost || canAddPanel) && <Button type="primary" icon={<PlusOutlined/>}
+          disabled={loading} onClick={() => setChooseAccess(true)}>新增服务器</Button>}
         {access.has('ops.expiry.view') && <Button onClick={() => history.push('/host/expiry')}>到期管理</Button>}
         <Dropdown menu={{items: operations, onClick: ({key}) => history.push(key === 'host' ? '/host/tools' : '/baota/tools')}}>
           <Button>更多 <DownOutlined/></Button>
@@ -354,15 +358,25 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
           {panel.has_api_key && access.canManage('panel', panel.id, 'baota.panel.login') &&
             <a href={panel.url} target="_blank" rel="noopener noreferrer">手动登录</a>}
         </Card>)}
-        {canLink && details.host && <Button disabled={!canCreatePanel} onClick={() => createPanel(details.host)}>添加并关联宝塔</Button>}
+        {canLink && details.host && <Button disabled={!!panelReason} title={panelReason || undefined}
+          onClick={() => createPanel(details.host)}>添加并关联宝塔</Button>}
         {canLink && !details.host && !!details.panels.length &&
-          <Button disabled={!canCreateHost} onClick={() => createHost({panel: details.panels[0]})}>添加并关联 SSH</Button>}
+          <Button disabled={!!hostReason} title={hostReason || undefined}
+            onClick={() => createHost({panel: details.panels[0]})}>添加并关联 SSH</Button>}
       </Space>}
     </Drawer>
     {canHosts && hostStore.detailVisible && hosts.some(host => host.id === hostStore.record.id) && <HostDetail/>}
     {canHosts && hostStore.formVisible && <HostForm onSaved={saveHost} onCancel={() => setContinueWith(null)}/>}
     {canPanels && panelForm && <PanelForm record={panelForm.record} groups={panelGroups} selectedGroup={newPanelGroup}
-      onSaved={savePanel} onChecked={refresh} onCancel={() => setPanelForm(null)}/>}
+      onSaved={savePanel} onChecked={refresh} onGroupCreated={refresh} onCancel={() => setPanelForm(null)}/>}
+    <Modal open={chooseAccess} title="选择服务器接入方式" footer={null} destroyOnClose onCancel={() => setChooseAccess(false)}>
+      <Space direction="vertical" size="middle" style={{width: '100%'}}>
+        {createChoices.map(({label, reason, start}) => <div key={label}>
+          <Button block disabled={!!reason} onClick={() => {setChooseAccess(false); start();}}>{label}</Button>
+          {reason && <div style={{color: 'var(--kops-muted)', marginTop: 4}}>{reason}</div>}
+        </div>)}
+      </Space>
+    </Modal>
     {canLink && association && <LinkSettings
       card={{...association.panel, panel_id: association.panel.id, address: association.panel.url,
         linked_host_id: panelMonitor.sources[association.panel.id]?.linked_host_id}}

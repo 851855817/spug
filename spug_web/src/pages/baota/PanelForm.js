@@ -5,13 +5,19 @@ import {useResourceAccess} from 'resources/ResourceAccess';
 import { buildGroupTree, inferAPIBaseURL } from './helpers';
 import {canAssignGroups, canChangeResourceGroups, manageableGroupTree} from 'resources/groupAccess';
 
-export default function PanelForm({record, groups, selectedGroup, onCancel, onSaved, onChecked}) {
+export default function PanelForm({record, groups, selectedGroup, onCancel, onSaved, onChecked, onGroupCreated}) {
   const access = useResourceAccess();
   const latestAccess = useRef(access);
   latestAccess.current = access;
   const saveReason = saveBlockReason(access);
   const canChangeGroups = canChangeResourceGroups(access, 'panel', record.id);
-  const groupTree = buildGroupTree(groups);
+  const [createdGroup, setCreatedGroup] = useState(null);
+  const [groupName, setGroupName] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const localGroups = createdGroup && !groups.some(group => group.id === createdGroup.id)
+    ? [...groups, createdGroup] : groups;
+  const groupTree = buildGroupTree(localGroups);
+  const needsGroup = !record.id && !localGroups.some(group => access.is_supper || group.can_manage);
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -42,6 +48,7 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
   }
 
   async function handleSubmit() {
+    if (creatingGroup) return;
     let reason = saveBlockReason(latestAccess.current);
     if (reason) return message.error(reason);
     let values;
@@ -74,6 +81,25 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
     } catch (_) {
       // The shared HTTP client displays server errors.
     } finally { setSaving(false); }
+  }
+
+  async function createGroup() {
+    const name = groupName.trim();
+    const policy = latestAccess.current;
+    if (!onGroupCreated || creatingGroup || saving || !name || !policy?.has('baota.group.manage') || saveBlockReason(policy)) return;
+    setCreatingGroup(true);
+    try {
+      const group = await http.post('/api/baota/group/', {name, parent_id: null});
+      if (!latestAccess.current) return;
+      setCreatedGroup({...group, can_manage: true});
+      form.setFieldsValue({group_id: group.id});
+      setGroupName('');
+      onGroupCreated();
+    } catch (_) {
+      // The shared HTTP client shows the server error and keeps the form open.
+    } finally {
+      if (latestAccess.current) setCreatingGroup(false);
+    }
   }
 
   function validateURL(_, value) {
@@ -147,7 +173,9 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
   return (
     <Modal open title={record.id ? '编辑宝塔面板' : '添加宝塔面板'} width={680} maskClosable={false}
            bodyStyle={{maxHeight: '65vh', overflowY: 'auto'}}
-           confirmLoading={saving} okButtonProps={{disabled: !!saveReason}} onCancel={onCancel} onOk={handleSubmit} okText="保存" destroyOnClose>
+           confirmLoading={saving} okButtonProps={{disabled: !!saveReason || creatingGroup}}
+           cancelButtonProps={{disabled: creatingGroup}} onCancel={() => {if (!creatingGroup) onCancel();}}
+           onOk={handleSubmit} okText="保存" destroyOnClose>
       {saveReason && <Alert showIcon type="warning" message={saveReason} style={{marginBottom: 16}}/>}
       <Form form={form} layout="vertical" onValuesChange={handleValuesChange}
             initialValues={{group_id: selectedGroup || undefined, ...record,
@@ -159,6 +187,14 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
                    extra={!canChangeGroups ? '管理员分配的资源保留原分组；改组需由资源归属账号或管理员操作。' : undefined}>
           <TreeSelect disabled={!canChangeGroups} treeData={manageableGroupTree(groupTree, access)} treeDefaultExpandAll placeholder="请选择分组"/>
         </Form.Item>
+        {needsGroup && onGroupCreated && access.has('baota.group.manage') && <Form.Item label="新建宝塔分组" htmlFor="new_panel_group_name">
+          <Space wrap>
+            <Input id="new_panel_group_name" placeholder="输入分组名称" maxLength={50}
+              value={groupName} onChange={event => setGroupName(event.target.value)}/>
+            <Button htmlType="button" loading={creatingGroup} disabled={!groupName.trim() || !!saveReason || saving}
+              onClick={createGroup}>创建分组</Button>
+          </Space>
+        </Form.Item>}
         <Form.Item name="url" label="面板地址" extra="填写完整地址，包含端口和安全入口路径。"
                    rules={[{required: true, message: '请输入面板地址'}, {validator: validateURL}]}>
           <Input maxLength={2048} placeholder="https://example.com:8888/security-entry" autoComplete="off"/>
