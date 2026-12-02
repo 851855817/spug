@@ -68,9 +68,9 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
         payload.tls_fingerprint = '';
         if (!payload.tls_ca && record.has_tls_ca) delete payload.tls_ca;
       }
-      await http.post('/api/baota/', payload);
+      const saved = await http.post('/api/baota/', payload);
       message.success('面板已保存');
-      onSaved();
+      onSaved(saved);
     } catch (_) {
       // The shared HTTP client displays server errors.
     } finally { setSaving(false); }

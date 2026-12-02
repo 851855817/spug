@@ -13,7 +13,7 @@ import styles from './index.module.less';
 import {useResourceAccess} from 'resources/ResourceAccess';
 import {canAssignGroups, canChangeResourceGroups, manageableGroupTree} from 'resources/groupAccess';
 
-export default observer(function () {
+export default observer(function ({onSaved, onCancel} = {}) {
   const access = useResourceAccess();
   const latestAccess = useRef(access);
   latestAccess.current = access;
@@ -93,6 +93,7 @@ export default observer(function () {
           store.formVisible = false;
           store.fetchRecords();
           store.fetchExtend(res.id)
+          if (onSaved) onSaved(res);
         }
       }, () => setLoading(false))
   }
@@ -106,6 +107,7 @@ export default observer(function () {
           store.formVisible = false;
           store.fetchRecords();
           store.fetchExtend(res.id)
+          if (onSaved) onSaved(res);
         })
     }
     message.error(t('请输入授权密码'))
@@ -146,7 +148,7 @@ export default observer(function () {
       maskClosable={false}
       title={store.record.id ? t('编辑主机') : t('新建主机')}
       okText={t('验证')}
-      onCancel={() => store.formVisible = false}
+      onCancel={() => {store.formVisible = false; if (onCancel) onCancel();}}
       confirmLoading={loading}
       okButtonProps={{disabled: !!saveReason}}
       onOk={handleSubmit}>

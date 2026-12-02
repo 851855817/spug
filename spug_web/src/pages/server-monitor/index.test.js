@@ -59,10 +59,10 @@ beforeEach(() => {
 afterEach(async () => {act(() => {ReactDOM.unmountComponentAtNode(container);}); await flush(); container.remove();
   jest.restoreAllMocks(); jest.useRealTimers(); jest.resetAllMocks();});
 
-test('empty server state directs users to the two list switches and never samples disabled sources', async () => {
+test('empty server state links to server management and never samples disabled sources', async () => {
   cards = []; await render();
   expect(container.textContent).toContain('开启监控');
-  expect([...container.querySelectorAll('a')].map(node => node.getAttribute('href'))).toEqual(expect.arrayContaining(['/host', '/baota']));
+  expect(container.querySelector('a[href="/servers"]')).not.toBeNull();
   expect(http.post).not.toHaveBeenCalled();
 });
 

@@ -1,7 +1,7 @@
 import {hasPermission, updatePermissions} from './libs/functools';
 
 jest.mock('libs', () => ({t: value => value}));
-const pages = ['./pages/home', './pages/dashboard', './pages/host', './pages/baota', './pages/exec/task',
+const pages = ['./pages/home', './pages/dashboard', './pages/host', './pages/baota', './pages/servers', './pages/exec/task',
   './pages/exec/template', './pages/exec/transfer', './pages/exec/panel', './pages/panel-inventory',
   './pages/deploy/app', './pages/deploy/repository', './pages/deploy/request', './pages/schedule',
   './pages/config/environment', './pages/config/service', './pages/config/app', './pages/config/setting',
@@ -12,8 +12,15 @@ const pages = ['./pages/home', './pages/dashboard', './pages/host', './pages/bao
 let routes;
 beforeAll(() => {
   pages.forEach(path => jest.doMock(path, () => ({__esModule: true, default: () => null,
-    LegacyOperations: () => null, SiteInventory: () => null, BackupInventory: () => null})));
+    LegacyOperations: () => null, LegacyServers: () => null, SiteInventory: () => null, BackupInventory: () => null})));
   routes = require('./routes').default;
+});
+
+test.each(['host.host.view', 'baota.panel.view'])('single-source role %s can open the unified server list', permission => {
+  localStorage.setItem('permissions', JSON.stringify([permission]));
+  updatePermissions();
+  expect(hasPermission(routes.find(route => route.path === '/servers').auth)).toBe(true);
+  expect(routes.filter(route => ['/host', '/baota'].includes(route.path)).every(route => route.hidden)).toBe(true);
 });
 afterEach(() => {localStorage.clear(); updatePermissions();});
 

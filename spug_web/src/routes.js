@@ -22,6 +22,7 @@ import HomeIndex from './pages/home';
 import DashboardIndex from './pages/dashboard';
 import HostIndex from './pages/host';
 import BaotaIndex from './pages/baota';
+import Servers, {LegacyServers} from './pages/servers';
 import ExecTask from './pages/exec/task';
 import ExecTemplate from './pages/exec/template';
 import ExecTransfer from './pages/exec/transfer';
@@ -63,9 +64,12 @@ export default [
     path: '/dashboard',
     component: DashboardIndex
   },
-  {icon: <CloudServerOutlined/>, title: t('主机管理'), auth: 'host.host.view', path: '/host', component: HostIndex},
+  {icon: <CloudServerOutlined/>, title: t('服务器管理'), auth: 'host.host.view|baota.panel.view', path: '/servers', component: Servers},
+  {hidden: true, auth: 'host.host.view', path: '/host', component: LegacyServers},
+  {hidden: true, auth: 'host.host.view', path: '/host/tools', component: HostIndex},
   {path: '/host/expiry', auth: 'ops.expiry.view', component: ServerExpiry},
-  {icon: <CloudServerOutlined/>, title: t('宝塔面板管理'), auth: 'baota.panel.view', path: '/baota', component: BaotaIndex},
+  {hidden: true, auth: 'baota.panel.view', path: '/baota', component: LegacyServers},
+  {hidden: true, auth: 'baota.panel.view', path: '/baota/tools', component: BaotaIndex},
   {
     icon: <CodeOutlined/>, title: t('批量执行'), auth: 'exec.task.do|exec.transfer.do|exec.template.view|exec.panel.view|ops.job.view|ops.inventory.view', child: [
       {title: t('执行任务'), auth: 'exec.task.do', path: '/exec/task', component: ExecTask},

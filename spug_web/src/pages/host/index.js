@@ -22,7 +22,9 @@ import store from './store';
 
 export default observer(function () {
   useEffect(() => {
-    store.initial()
+    store.initial().then(() => {
+      if (!store.group.key && store.treeData.length) store.group = store.treeData[0];
+    }).catch(() => {});
   }, [])
 
   function openTerminal() {

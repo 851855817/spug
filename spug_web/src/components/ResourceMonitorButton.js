@@ -5,8 +5,8 @@ import { hasPermission } from 'libs';
 import { useResourceMonitorContext } from './ResourceMonitorSwitch';
 import ResourceMonitorDetail from './ResourceMonitorDetail';
 
-export default function ResourceMonitorButton({id, name}) {
-  const monitor = useResourceMonitorContext();
+export default function ResourceMonitorButton({id, name, kind}) {
+  const monitor = useResourceMonitorContext(kind);
   const source = monitor?.sources[id];
   const [opened, setOpened] = useState(false);
   function open() {

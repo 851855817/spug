@@ -6,6 +6,7 @@ export default function useResourceMonitorSources(kind, revision, enabled = true
   const [saving, setSaving] = useState({});
   const [errors, setErrors] = useState({});
   const [loadError, setLoadError] = useState(false);
+  const [ready, setReady] = useState(false);
   const mounted = useRef(false);
   const readVersion = useRef(0);
   const pending = useRef(new Set());
@@ -22,6 +23,7 @@ export default function useResourceMonitorSources(kind, revision, enabled = true
       if (!mounted.current || version !== readVersion.current) return;
       setSources(Object.fromEntries(result.sources.map(source => [source.id, source])));
       setLoadError(false);
+      setReady(true);
     }).catch(() => {
       if (mounted.current && version === readVersion.current) setLoadError(true);
     });
@@ -50,5 +52,5 @@ export default function useResourceMonitorSources(kind, revision, enabled = true
     }
   }, [kind, enabled]);
 
-  return {sources, saving, errors, loadError, save, enabled};
+  return {sources, saving, errors, loadError, ready, save, enabled};
 }

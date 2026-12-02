@@ -68,7 +68,7 @@ export default function ServerExpiry() {
     </Space>},
   ];
   return <AuthDiv auth="ops.expiry.view">
-    <Breadcrumb extra={<Space><Button href="/host">主机列表</Button><Button onClick={refresh}>刷新</Button></Space>}>
+    <Breadcrumb extra={<Space><Button href="/servers">服务器列表</Button><Button onClick={refresh}>刷新</Button></Space>}>
       <Breadcrumb.Item>主机管理</Breadcrumb.Item><Breadcrumb.Item>到期管理</Breadcrumb.Item>
     </Breadcrumb>
     <Card>

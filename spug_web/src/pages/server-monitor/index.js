@@ -146,7 +146,7 @@ export default function ServerMonitor({embedded = false}) {
       {monitor.error && <Alert type="error" showIcon message="监控列表加载失败，请刷新重试"/>}
       <Spin spinning={monitor.loading}>
         {monitor.ready && !monitor.cards.length ? <div className={styles.empty}><Empty description="还没有开启监控的服务器"/>
-          <p>请在 <a href="/host">主机管理</a> 或 <a href="/baota">宝塔面板管理</a> 中开启监控。</p></div>
+          <p>请在 <a href="/servers">服务器管理</a> 中开启监控。</p></div>
           : monitor.ready && !shown.length ? <Empty description="没有符合筛选条件的服务器"/>
             : <div className={styles.grid}>{shown.map(card => <ResourceCard key={card.key} card={card} hideIP={hideIP} interval={interval} now={now} onLink={setLinkCard}
               collecting={!!monitor.collecting[card.key]} collectDisabled={!visible || monitor.loading || batchActive}

@@ -1,0 +1,373 @@
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {observer} from 'mobx-react';
+import {Redirect, useHistory, useLocation} from 'react-router-dom';
+import {Alert, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Select, Space, Tag, TreeSelect} from 'antd';
+import {DownOutlined, PlusOutlined, ReloadOutlined} from '@ant-design/icons';
+import {Breadcrumb} from 'components';
+import Table from 'components/ResizableTable';
+import ResourceMonitorButton from 'components/ResourceMonitorButton';
+import ResourceMonitorSwitch, {ResourceMonitorProvider, useResourceMonitorContext} from 'components/ResourceMonitorSwitch';
+import {http} from 'libs';
+import {useResourceAccess} from 'resources/ResourceAccess';
+import {quotaText} from 'resources/access';
+import {canManageGroup} from 'resources/groupAccess';
+import HostDetail from '../host/Detail';
+import HostForm from '../host/Form';
+import hostStore from '../host/store';
+import PanelForm from '../baota/PanelForm';
+import {buildGroupTree} from '../baota/helpers';
+import usePanelLogin from '../baota/usePanelLogin';
+import LinkSettings from '../server-monitor/LinkSettings';
+import {buildServers, filterServers} from './inventory';
+
+const types = [
+  {value: '', label: '全部接入方式'}, {value: 'host', label: '仅 SSH'},
+  {value: 'panel', label: '仅宝塔'}, {value: 'both', label: 'SSH ＋ 宝塔'},
+];
+
+function groupedTree(nodes, kind) {
+  return nodes.map(node => ({
+    title: node.title ?? node.name,
+    value: kind + ':' + (node.value ?? node.key),
+    children: groupedTree(node.children || [], kind),
+  }));
+}
+
+function describeGroups(nodes, names, orderedGroups) {
+  for (const group of nodes) {
+    names.set(group.value, group.title);
+    const children = new Set([group.value]);
+    orderedGroups.set(group.value, children);
+    describeGroups(group.children, names, orderedGroups);
+    group.children.forEach(child => orderedGroups.get(child.value).forEach(key => children.add(key)));
+  }
+}
+
+function firstManageableGroup(groups, access) {
+  for (const group of groups) {
+    if (access.is_supper || group.can_manage) return group.value ?? group.key;
+    const child = firstManageableGroup(group.children || [], access);
+    if (child) return child;
+  }
+}
+
+function sourcesOf(row) {
+  return [
+    ...row.panels.map(panel => ({kind: 'panel', ...panel})),
+    ...(row.host ? [{kind: 'host', ...row.host}] : []),
+  ];
+}
+
+function ServerMonitor({row}) {
+  const panels = useResourceMonitorContext('panel');
+  const hosts = useResourceMonitorContext('host');
+  const sources = sourcesOf(row);
+  const active = source => (source.kind === 'panel' ? panels : hosts).sources[source.id]?.enabled;
+  const target = sources.find(active) || sources[0];
+  return <ResourceMonitorButton key={target.kind + ':' + target.id} kind={target.kind} id={target.id} name={row.name}/>;
+}
+
+export function LegacyServers({location}) {
+  const source = location.pathname === '/baota' ? 'panel' : 'host';
+  const params = new URLSearchParams(location.search);
+  params.set('source', source);
+  return <Redirect to={{pathname: '/servers', search: '?' + params.toString(), hash: location.hash}}/>;
+}
+
+export default observer(function Servers() {
+  const access = useResourceAccess();
+  const canHosts = access.has('host.host.view');
+  const canPanels = access.has('baota.panel.view');
+  const [loading, setLoading] = useState(true);
+  const [hostReady, setHostReady] = useState(false);
+  const [panelReady, setPanelReady] = useState(false);
+  const [failures, setFailures] = useState([]);
+  const [panels, setPanels] = useState([]);
+  const [panelGroups, setPanelGroups] = useState([]);
+  const [monitorRevision, setMonitorRevision] = useState(0);
+  const generation = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const version = ++generation.current;
+    setLoading(true);
+    setMonitorRevision(value => value + 1);
+    const errors = [];
+    const jobs = [];
+    if (canHosts) jobs.push(Promise.all([hostStore.fetchRecords(), hostStore.fetchGroups()]).then(() => {
+      if (version === generation.current) setHostReady(true);
+    }).catch(() => errors.push('SSH')));
+    if (canPanels) jobs.push(Promise.all([http.get('/api/baota/'), http.get('/api/baota/group/')]).then(([records, groups]) => {
+      if (version === generation.current) {
+        setPanels(records);
+        setPanelGroups(groups);
+        setPanelReady(true);
+      }
+    }).catch(() => errors.push('宝塔')));
+    await Promise.all(jobs);
+    if (version === generation.current) {
+      setFailures(errors);
+      setLoading(false);
+    }
+  }, [canHosts, canPanels]);
+
+  useEffect(() => {
+    const current = generation;
+    refresh();
+    return () => {current.current++;};
+  }, [refresh]);
+
+  // The shared account context can revoke a record without changing the role.
+  const hosts = canHosts && hostReady
+    ? hostStore.rawRecords.filter(host => access.is_supper || access.hosts?.some(item => item.id === host.id)) : [];
+  const visiblePanels = canPanels && panelReady
+    ? panels.filter(panel => access.is_supper || access.panels?.some(item => item.id === panel.id)) : [];
+  const hostGroups = canHosts && hostReady ? hostStore.treeData : [];
+  return <ResourceMonitorProvider kind="host" revision={monitorRevision} enabled={canHosts}>
+    <ResourceMonitorProvider kind="panel" revision={monitorRevision} enabled={canPanels}>
+      <Inventory {...{hosts, panels: visiblePanels, hostGroups, panelGroups, loading, failures, refresh, canHosts, canPanels}}/>
+    </ResourceMonitorProvider>
+  </ResourceMonitorProvider>;
+});
+
+const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelGroups, loading, failures, refresh, canHosts, canPanels}) {
+  const access = useResourceAccess();
+  const history = useHistory();
+  const location = useLocation();
+  const query = new URLSearchParams(location.search);
+  const source = query.get('source');
+  const legacyId = query.get('id');
+  const targetKey = ['host', 'panel'].includes(source) && /^[1-9]\d*$/.test(legacyId || '') ? source + ':' + legacyId : undefined;
+  const [detailsKey, setDetailsKey] = useState(null);
+  const [kind, setKind] = useState('');
+  const [word, setWord] = useState('');
+  const [group, setGroup] = useState();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [panelForm, setPanelForm] = useState(null);
+  const [continueWith, setContinueWith] = useState(null);
+  const [association, setAssociation] = useState(null);
+  const {openPanel, openingIds} = usePanelLogin();
+  const panelMonitor = useResourceMonitorContext('panel');
+  const canLink = access.is_supper && canHosts && canPanels;
+  const defaultHostGroup = firstManageableGroup(hostGroups, access);
+  const canCreateHost = canHosts && access.canAdd && access.has('host.host.add') && !!defaultHostGroup;
+  const canCreatePanel = canPanels && access.canAdd && access.has('baota.panel.add') &&
+    panelGroups.some(item => access.is_supper || item.can_manage);
+  const groups = [
+    ...groupedTree(hostGroups, 'host'), ...groupedTree(buildGroupTree(panelGroups), 'panel'),
+  ];
+  const hostGroupTree = groups.filter(node => node.value.startsWith('host:'));
+  const panelGroupTree = groups.filter(node => node.value.startsWith('panel:'));
+  const filterTree = [
+    ...(hostGroupTree.length ? [{title: 'SSH 分组', value: 'host', selectable: false, children: hostGroupTree}] : []),
+    ...(panelGroupTree.length ? [{title: '宝塔分组', value: 'panel', selectable: false, children: panelGroupTree}] : []),
+  ];
+  const groupNames = new Map(), groupDescendants = new Map();
+  describeGroups(groups, groupNames, groupDescendants);
+
+  const awaitingLinks = canHosts && canPanels && !panelMonitor.ready && !panelMonitor.loadError;
+  const allRows = awaitingLinks ? [] : buildServers(hosts, panels, panelMonitor.sources);
+  const activeLegacy = allRows.find(row => row.sourceKeys.includes(targetKey));
+  const rows = filterServers(allRows, {
+    kind, word, groupKeys: groupDescendants.get(group), targetKey,
+  });
+  const details = allRows.find(row => row.sourceKeys.includes(detailsKey));
+  const selectedPage = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
+
+  useEffect(() => {
+    if (targetKey) setDetailsKey(targetKey);
+  }, [targetKey]);
+
+  useEffect(() => () => {
+    hostStore.formVisible = false;
+    hostStore.detailVisible = false;
+  }, []);
+
+  function closeDetails() {
+    setDetailsKey(null);
+    if (targetKey) history.replace('/servers');
+  }
+
+  function hostForm(record = {}, step = null) {
+    setContinueWith(step);
+    hostStore.showForm(record);
+  }
+
+  function createHost(step = null) {
+    const chosen = group?.startsWith('host:') ? Number(group.slice(5)) : undefined;
+    const id = canManageGroup(hostGroups, chosen, access) ? chosen : defaultHostGroup;
+    hostForm({group_ids: id ? [Number(id)] : [], ...(step?.panel ? {name: step.panel.name} : {})}, step);
+  }
+
+  function createPanel(host) {
+    setPanelForm({record: host ? {name: host.name} : {}, linkedHost: host});
+  }
+
+  function startLink(panel, hostId) {
+    if (!canLink) return;
+    setAssociation({panel, hostId});
+  }
+
+  function saveHost(saved) {
+    const step = continueWith;
+    setContinueWith(null);
+    refresh();
+    if (step?.createPanel) createPanel(saved);
+    if (step?.panel) startLink(step.panel, saved.id);
+  }
+
+  function savePanel(saved) {
+    const linkedHost = panelForm.linkedHost;
+    setPanelForm(null);
+    refresh();
+    if (linkedHost) startLink(saved, linkedHost.id);
+  }
+
+  function remove(kind, record) {
+    const label = kind === 'host' ? 'SSH 接入' : '宝塔接入';
+    Modal.confirm({
+      title: '删除' + label + '“' + record.name + '”？',
+      content: '将删除所选的接入记录及已保存的连接信息。',
+      okText: '删除', cancelText: '取消', okButtonProps: {danger: true},
+      onOk: async () => {
+        await http.delete(kind === 'host' ? '/api/host/' : '/api/baota/', {params: {id: record.id}});
+        await refresh();
+      },
+    });
+  }
+
+  function terminal(host) {
+    return access.canManage('host', host.id, 'host.console.view')
+      ? <Button type="link" size="small" onClick={() => window.open('/ssh?id=' + host.id, '_blank', 'noopener')}>终端</Button> : null;
+  }
+
+  function panelAction(panel) {
+    if (panel.has_api_key && panel.api_base_url && access.canManage('panel', panel.id, 'baota.panel.login')) {
+      return <Button type="link" size="small" loading={!!openingIds[panel.id]} onClick={() => openPanel(panel)}>打开宝塔</Button>;
+    }
+    return <a href={panel.url} target="_blank" rel="noopener noreferrer">宝塔登录页</a>;
+  }
+
+  const operations = [
+    ...(canHosts ? [{key: 'host', label: 'SSH 分组、导入与验证'}] : []),
+    ...(canPanels ? [{key: 'panel', label: '宝塔分组与接入列表'}] : []),
+  ];
+  const createItems = [
+    ...(canHosts && access.has('host.host.add') ? [{key: 'host', label: '接入 SSH', disabled: !canCreateHost}] : []),
+    ...(canPanels && access.has('baota.panel.add') ? [{key: 'panel', label: '接入宝塔', disabled: !canCreatePanel}] : []),
+    ...(canLink ? [{key: 'both', label: '接入 SSH 和宝塔', disabled: !canCreateHost || !canCreatePanel}] : []),
+  ];
+  const chosenPanelGroup = group?.startsWith('panel:') ? Number(group.slice(6)) : undefined;
+  const newPanelGroup = panelGroups.find(item => item.id === chosenPanelGroup && (access.is_supper || item.can_manage))?.id ||
+    panelGroups.find(item => access.is_supper || item.can_manage)?.id;
+
+  const columns = [
+    {title: '服务器名称', key: 'name', width: 200,
+      render: (_, row) => <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>{row.name}</Button>},
+    {title: 'IP 地址', key: 'addresses', width: 235, render: (_, row) => row.addresses.join(' · ') || '—'},
+    {title: '分组', key: 'groups', width: 200,
+      render: (_, row) => [...new Set(row.groupKeys.map(key => groupNames.get(key)).filter(Boolean))].join('、') || '—'},
+    {title: '接入方式', key: 'kind', width: 160, render: (_, row) => <>
+      {row.host && <Tag>SSH</Tag>}
+      {!!row.panels.length && <Tag>{row.panels.length > 1 ? '宝塔 × ' + row.panels.length : '宝塔'}</Tag>}
+    </>},
+    {title: '监控', key: 'monitor', width: 88, render: (_, row) => <ServerMonitor row={row}/>},
+    {title: '操作', key: 'actions', width: 238, render: (_, row) => <Space wrap size={8}>
+      {row.host && terminal(row.host)}
+      {row.panels.length === 1 && panelAction(row.panels[0])}
+      {row.panels.length > 1 && <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>打开宝塔…</Button>}
+      <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>管理</Button>
+    </Space>},
+  ];
+
+  return <div style={{flex: '1 0 auto', minWidth: 0}}>
+    <Breadcrumb><Breadcrumb.Item>首页</Breadcrumb.Item><Breadcrumb.Item>服务器管理</Breadcrumb.Item></Breadcrumb>
+    <Card bodyStyle={{padding: 16}}>
+      <Space wrap style={{marginBottom: 14}}>
+        <Input allowClear aria-label="搜索服务器" placeholder="搜索名称或 IP" value={word}
+          onChange={event => {setWord(event.target.value); setPage(1);}}/>
+        <Select aria-label="接入方式" style={{width: 148}} value={kind} options={types}
+          onChange={value => {setKind(value); setPage(1);}}/>
+        <TreeSelect aria-label="筛选分组" allowClear placeholder="全部分组" style={{width: 168}} value={group} treeData={filterTree}
+          onChange={value => {setGroup(value); setPage(1);}}/>
+        <Button icon={<ReloadOutlined/>} onClick={refresh} loading={loading}>刷新</Button>
+        {createItems.length > 0 && <Dropdown menu={{items: createItems, onClick: ({key}) => {
+          if (key === 'panel') createPanel();
+          else createHost(key === 'both' ? {createPanel: true} : null);
+        }}}>
+          <Button type="primary" icon={<PlusOutlined/>}>新增服务器 <DownOutlined/></Button>
+        </Dropdown>}
+        {access.has('ops.expiry.view') && <Button onClick={() => history.push('/host/expiry')}>到期管理</Button>}
+        <Dropdown menu={{items: operations, onClick: ({key}) => history.push(key === 'host' ? '/host/tools' : '/baota/tools')}}>
+          <Button>更多 <DownOutlined/></Button>
+        </Dropdown>
+        {access.quota && <span>{quotaText(access.quota)}</span>}
+        {targetKey && <Button type="link" onClick={() => {setDetailsKey(null); history.replace('/servers');}}>查看全部服务器</Button>}
+      </Space>
+      {!!failures.length && <Alert showIcon type="warning" style={{marginBottom: 12}}
+        message={failures.join('、') + '列表读取失败，请刷新后重试'}/>}
+      {panelMonitor.loadError && canPanels && canHosts && <Alert showIcon type="warning" style={{marginBottom: 12}}
+        message="关联信息读取失败，刷新后可重新核对服务器归并结果。"/>}
+      <Table resizeKey="servers:1" rowKey="key" columns={columns} dataSource={rows} scroll={{x: 1120}} loading={loading || awaitingLinks}
+        locale={{emptyText: targetKey && !activeLegacy ? '接入记录不存在或已无权查看' : '没有匹配的服务器'}}
+        pagination={{current: selectedPage, pageSize, total: rows.length, showSizeChanger: true, showTotal: total => '共 ' + total + ' 台',
+          onChange: (next, size) => {setPage(size === pageSize ? next : 1); setPageSize(size);}}}/>
+    </Card>
+    <Drawer title={details?.name} open={!!details} width="min(560px, 100vw)" onClose={closeDetails}>
+      {details && <Space direction="vertical" size="middle" style={{width: '100%'}}>
+        {details.host && <Card size="small" title="SSH">
+          <Descriptions column={1} size="small">
+            <Descriptions.Item label="连接地址">{details.host.hostname}:{details.host.port}</Descriptions.Item>
+            <Descriptions.Item label="登录用户">{details.host.username}</Descriptions.Item>
+            <Descriptions.Item label="监控">
+              <ResourceMonitorSwitch kind="host" id={details.host.id} name={details.host.name}
+                canEdit={access.canManage('host', details.host.id, 'monitor.server.configure')}/>
+            </Descriptions.Item>
+          </Descriptions>
+          <Space wrap>
+            {terminal(details.host)}
+            <Button onClick={() => hostStore.showDetail(details.host)}>主机详情</Button>
+            {access.canManage('host', details.host.id, 'host.host.edit') &&
+              <Button onClick={() => hostForm(details.host)}>编辑 SSH</Button>}
+            {access.canManage('host', details.host.id, 'host.host.del') &&
+              <Button danger onClick={() => remove('host', details.host)}>删除 SSH</Button>}
+          </Space>
+        </Card>}
+        {details.panels.map(panel => <Card key={panel.id} size="small" title={panel.name + ' · 宝塔'}>
+          <Descriptions column={1} size="small">
+            <Descriptions.Item label="面板地址">{panel.url}</Descriptions.Item>
+            <Descriptions.Item label="登录账号">{panel.username}</Descriptions.Item>
+            <Descriptions.Item label="API">{panel.api_checked_at ? '宝塔 ' + panel.api_version : panel.has_api_key ? '待验证' : '未配置'}</Descriptions.Item>
+            <Descriptions.Item label="监控">
+              <ResourceMonitorSwitch kind="panel" id={panel.id} name={panel.name}
+                canEdit={access.canManage('panel', panel.id, 'monitor.server.configure')}/>
+            </Descriptions.Item>
+          </Descriptions>
+          <Space wrap>
+            {panelAction(panel)}
+            {access.canManage('panel', panel.id, 'baota.panel.edit') &&
+              <Button onClick={() => setPanelForm({record: panel})}>编辑宝塔</Button>}
+            {canLink && <Button onClick={() => startLink(panel)}>关联设置</Button>}
+            {access.canManage('panel', panel.id, 'baota.panel.del') &&
+              <Button danger onClick={() => remove('panel', panel)}>删除宝塔</Button>}
+          </Space>
+          {panel.has_api_key && access.canManage('panel', panel.id, 'baota.panel.login') &&
+            <a href={panel.url} target="_blank" rel="noopener noreferrer">手动登录</a>}
+        </Card>)}
+        {canLink && details.host && <Button disabled={!canCreatePanel} onClick={() => createPanel(details.host)}>添加并关联宝塔</Button>}
+        {canLink && !details.host && !!details.panels.length &&
+          <Button disabled={!canCreateHost} onClick={() => createHost({panel: details.panels[0]})}>添加并关联 SSH</Button>}
+      </Space>}
+    </Drawer>
+    {canHosts && hostStore.detailVisible && hosts.some(host => host.id === hostStore.record.id) && <HostDetail/>}
+    {canHosts && hostStore.formVisible && <HostForm onSaved={saveHost} onCancel={() => setContinueWith(null)}/>}
+    {canPanels && panelForm && <PanelForm record={panelForm.record} groups={panelGroups} selectedGroup={newPanelGroup}
+      onSaved={savePanel} onChecked={refresh} onCancel={() => setPanelForm(null)}/>}
+    {canLink && association && <LinkSettings
+      card={{...association.panel, panel_id: association.panel.id, address: association.panel.url,
+        linked_host_id: panelMonitor.sources[association.panel.id]?.linked_host_id}}
+      suggestedHostId={association.hostId}
+      onCancel={() => setAssociation(null)}
+      onSaved={() => {setAssociation(null); refresh();}}/>}
+  </div>;
+});

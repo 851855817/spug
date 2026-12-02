@@ -6,9 +6,9 @@ function addressHost(address) {
   try {return new URL(address.includes('://') ? address : `ssh://${address}`).hostname;} catch (_) {return address;}
 }
 
-export default function LinkSettings({card, onCancel, onSaved, hideIP}) {
+export default function LinkSettings({card, onCancel, onSaved, hideIP, suggestedHostId}) {
   const [hosts, setHosts] = useState([]);
-  const [selected, setSelected] = useState(card.linked_host_id ? String(card.linked_host_id) : '');
+  const [selected, setSelected] = useState(() => String(card.linked_host_id || suggestedHostId || ''));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -53,6 +53,7 @@ export default function LinkSettings({card, onCancel, onSaved, hideIP}) {
         {value: '', label: '不关联 / 取消关联'},
         ...hosts.map(host => ({value: String(host.id), label: `${host.name}${hideIP ? '' : ` (${host.address})`}`})),
       ]}/></div>
-    <Button type="primary" onClick={confirm} loading={saving} disabled={loading || loadFailed || current === selected}>保存关联</Button>
+    <Button type="primary" onClick={confirm} loading={saving}
+      disabled={loading || loadFailed || current === selected || (!!selected && !hosts.some(host => String(host.id) === selected))}>保存关联</Button>
   </Modal>;
 }
