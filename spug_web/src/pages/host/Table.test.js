@@ -1,3 +1,4 @@
+jest.mock('resources/ResourceAccess', () => ({useResourceAccess: () => require('resources/access').createResourceAccess({is_supper: true})}));
 import React from 'react';
 import ReactDOM from 'react-dom';
 import { act } from 'react-dom/test-utils';
@@ -8,7 +9,9 @@ import { message } from 'antd';
 
 jest.mock('libs', () => ({http: {get: jest.fn(), post: jest.fn()}, hasPermission: jest.fn(), t: value => value}));
 jest.mock('mobx-react', () => ({observer: component => component}));
-jest.mock('./store', () => ({rawRecords: [{id: 1, name: '主机'}], dataSource: [{id: 1, name: '主机'}], isFetching: false, fetchRecords: jest.fn()}));
+jest.mock('./store', () => ({rawRecords: [{id: 1, name: '主机'}],
+  dataSource: [{id: 1, name: '主机', hostname: '192.0.2.21', is_verified: true}],
+  isFetching: false, fetchRecords: jest.fn()}));
 jest.mock('./IPAddress', () => () => null);
 jest.mock('./icons', () => ({}));
 jest.mock('components', () => {
@@ -33,6 +36,12 @@ test('host monitor icon reports disabled monitoring without collecting', async (
   await act(async () => {container.querySelector('[aria-label="查看主机监控"]').click();});
   expect(message.info).toHaveBeenCalledWith('未开启监控');
   expect(http.post).not.toHaveBeenCalled();
+});
+
+test('a verified host without hardware information still displays its SSH address', async () => {
+  await act(async () => {ReactDOM.render(<ComTable/>, container);});
+  expect(container.textContent).toContain('192.0.2.21');
+  expect(container.textContent).toContain('未同步');
 });
 let container;
 beforeEach(() => {

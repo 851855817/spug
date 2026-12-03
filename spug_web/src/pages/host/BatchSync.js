@@ -10,7 +10,7 @@ import Sync from './Sync';
 import { http, t } from 'libs';
 import store from './store';
 
-export default observer(function () {
+export default observer(function ({onClose} = {}) {
   const [loading, setLoading] = useState(false);
   const [password, setPassword] = useState();
   const [range, setRange] = useState('2');
@@ -28,11 +28,12 @@ export default observer(function () {
   }
 
   function handleClose() {
+    if (onClose) {onClose(); return;}
     store.showSync();
     store.fetchRecords()
   }
 
-  const unVerifiedLength = store.records.filter(x => !x.is_verified).length;
+  const unVerifiedLength = store.rawRecords.filter(x => !x.is_verified).length;
   return (
     <Modal
       open
@@ -50,7 +51,7 @@ export default observer(function () {
             value={range}
             onChange={e => setRange(e.target.value)}
             options={[
-              {label: t('全部（{}）', store.records.length), value: '1'},
+              {label: t('全部（{}）', store.rawRecords.length), value: '1'},
               {label: t('未验证（{}）', unVerifiedLength), value: '2'}
             ]}
             optionType="button"/>

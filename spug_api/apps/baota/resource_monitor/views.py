@@ -29,7 +29,13 @@ class SettingsView(View):
 
 class LinkView(View):
     def post(self, request):
-        return respond(lambda: service.link(request.user, parse_body(request)))
+        def apply():
+            data = parse_body(request)
+            if data.get('auto_match') is True:
+                return service.auto_link(request.user)
+            return service.link(request.user, data)
+
+        return respond(apply)
 
 
 class SampleView(View):
