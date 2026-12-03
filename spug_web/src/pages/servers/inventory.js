@@ -85,11 +85,10 @@ export function buildServers(hosts, panels, sources) {
   });
 }
 
-export function filterServers(rows, {kind, word = '', groupKeys, targetKey, unverified}) {
+export function filterServers(rows, {kind, word = '', groupKeys, targetKey}) {
   const search = word.trim().toLowerCase();
   return rows.filter(row =>
     (!kind || row.kind === kind) &&
-    (!unverified || (row.host && row.host.is_verified !== true)) &&
     (!targetKey || row.sourceKeys.includes(targetKey)) &&
     (!groupKeys || row.groupKeys.some(key => groupKeys.has(key))) &&
     (!search || [row.name, ...row.panels.map(panel => panel.name), ...row.addresses]

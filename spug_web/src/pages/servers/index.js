@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {observer} from 'mobx-react';
 import {Redirect, useHistory, useLocation} from 'react-router-dom';
-import {Alert, Avatar, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Radio, Select, Space, Switch, Tag, Tooltip, Tree, message} from 'antd';
+import {Alert, Avatar, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Select, Space, Switch, Tag, Tooltip, Tree, message} from 'antd';
 import {DownOutlined, ExportOutlined, FolderOutlined, PlusOutlined, ReloadOutlined, SyncOutlined} from '@ant-design/icons';
 import {Breadcrumb} from 'components';
 import GroupListSplit from 'components/GroupListSplit';
@@ -13,7 +13,6 @@ import {useResourceAccess} from 'resources/ResourceAccess';
 import {quotaText} from 'resources/access';
 import HostDetail from '../host/Detail';
 import HostForm from '../host/Form';
-import BatchSync from '../host/BatchSync';
 import hostIcons from '../host/icons';
 import hostStore from '../host/store';
 import PanelForm from '../baota/PanelForm';
@@ -29,6 +28,11 @@ const types = [
   {value: '', label: '全部接入方式'}, {value: 'host', label: '仅 SSH'},
   {value: 'panel', label: '仅宝塔'}, {value: 'both', label: 'SSH ＋ 宝塔'},
 ];
+
+function hardwareSummary(host) {
+  return [host.cpu > 0 && host.cpu + ' 核', host.memory > 0 && host.memory + ' GB']
+    .filter(Boolean).join(' · ');
+}
 
 function firstManageableGroup(groups, access) {
   for (const group of groups) {
@@ -217,9 +221,9 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [panelForm, setPanelForm] = useState(null);
   const [association, setAssociation] = useState(null);
   const [matching, setMatching] = useState(false);
-  const [unverified, setUnverified] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [verifying, setVerifying] = useState(false);
+  const [syncingHostId, setSyncingHostId] = useState(null);
+  const syncInProgress = useRef(false);
   const {openPanel, openingIds} = usePanelLogin();
   const panelMonitor = useResourceMonitorContext('panel');
   const canLink = access.is_supper && canHosts && canPanels;
@@ -244,7 +248,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const unavailable = loading || !!failures.length || (canPanels && panelMonitor.loadError);
   const activeLegacy = allRows.find(row => row.sourceKeys.includes(targetKey));
   const rows = filterServers(allRows, {
-    kind, word, groupKeys: selectedGroup?.ids, targetKey, unverified,
+    kind, word, groupKeys: selectedGroup?.ids, targetKey,
   });
   const exportIds = rows.filter(row => row.host).map(row => row.host.id);
   const details = allRows.find(row => row.sourceKeys.includes(detailsKey));
@@ -273,13 +277,36 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     setAssociation(panel);
   }
 
+  async function syncHostConfiguration(id, automatic = false) {
+    if (syncInProgress.current) return;
+    syncInProgress.current = true;
+    setSyncingHostId(id);
+    try {
+      const record = await hostStore.fetchExtend(id);
+      if (!automatic && record) {
+        if (record.private_ip_address?.length) message.success('配置信息已同步');
+        else message.info('配置信息已同步，未采集到内网 IP');
+      }
+    } catch (_) {
+      if (automatic) message.warning('SSH 已保存，配置信息同步失败。可在服务器列表中重试。');
+    } finally {
+      syncInProgress.current = false;
+      setSyncingHostId(null);
+    }
+  }
+
+  function syncButton(host, inline = false) {
+    if (!access.canManage('host', host.id, 'host.host.verify')) return null;
+    return <Button type={inline ? 'link' : 'default'} size={inline ? 'small' : undefined}
+      aria-label={'同步' + host.name + '配置'} icon={<SyncOutlined/>}
+      loading={syncingHostId === host.id} disabled={loading || (syncingHostId !== null && syncingHostId !== host.id)}
+      onClick={() => syncHostConfiguration(host.id)}>同步配置</Button>;
+  }
+
   async function refreshOnboarding(newHostId) {
     await refresh();
-    if (!newHostId || !access.has('host.host.verify')) return;
-    try {
-      await hostStore.fetchExtend(newHostId);
-    } catch (_) {
-      message.warning('SSH 已保存，配置信息同步失败。可在主机详情中重试同步。');
+    if (newHostId && access.has('host.host.verify')) {
+      await syncHostConfiguration(newHostId, true);
     }
   }
 
@@ -346,25 +373,31 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   }
 
   const operations = [
-    ...(canHosts ? [{key: 'host', label: 'SSH 分组、导入与验证'}] : []),
+    ...(canHosts ? [{key: 'host', label: 'SSH 分组与导入'}] : []),
     ...(canPanels ? [{key: 'panel', label: '宝塔分组与接入列表'}] : []),
   ];
   const columns = [
     {title: '服务器名称', key: 'name', width: 180, sorter: (a, b) => a.name.localeCompare(b.name), showSorterTooltip: false,
       render: (_, row) => <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>{row.name}</Button>},
     {title: 'IP 地址', key: 'addresses', width: 220, render: (_, row) => <AddressList row={row}/>},
-    {title: '配置信息', key: 'configuration', width: 135, render: (_, {host}) => host && (host.cpu || host.memory || host.os_name)
-      ? <Space size={6}>
-        {host.os_type && hostIcons[host.os_type] && <Tooltip title={host.os_name}>
-          <Avatar shape="square" size={16} src={hostIcons[host.os_type]}/></Tooltip>}
-        <span>{[host.cpu && host.cpu + ' 核', host.memory && host.memory + ' GB'].filter(Boolean).join(' · ') || host.os_name}</span>
-      </Space> : <span className={styles.muted}>—</span>},
+    {title: '配置信息', key: 'configuration', width: 135, render: (_, {host}) => {
+      if (!host) return <span className={styles.muted}>—</span>;
+      const summary = hardwareSummary(host);
+      return <Space size={[6, 2]} wrap>
+        {summary || host.os_name ? <>
+          {hostIcons[host.os_type] && <Tooltip title={host.os_name}>
+            <Avatar shape="square" size={16} src={hostIcons[host.os_type]}/></Tooltip>}
+          <span>{summary || host.os_name}</span>
+        </> : <span className={styles.muted}>未同步</span>}
+        {(!summary || (!host.updated_at && !host.private_ip_address?.length)) && syncButton(host, true)}
+      </Space>;
+    }},
     {title: '监控', key: 'monitor', width: 110, render: (_, row) => <Space size={6}>
       <ServerMonitor row={row}/>
       {details?.key !== row.key && <ServerMonitorControl row={row} access={access} unavailable={unavailable} compact/>}
     </Space>},
-    {title: '状态', key: 'status', width: 180, render: (_, row) => <Space wrap size={[0, 4]}>
-      {row.host && <Tag color={row.host.is_verified ? 'green' : 'orange'}>{row.host.is_verified ? 'SSH 已验证' : 'SSH 未验证'}</Tag>}
+    {title: '接入方式', key: 'status', width: 180, render: (_, row) => <Space wrap size={[0, 4]}>
+      {row.host && <Tag>SSH</Tag>}
       {!!row.panels.length && <Tag>{row.panels.length > 1 ? '宝塔 × ' + row.panels.length : '宝塔'}</Tag>}
     </Space>},
     {title: '操作', key: 'actions', width: 200, render: (_, row) => <Space wrap size={8}>
@@ -390,11 +423,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
           disabled={loading} onClick={() => setNewServer(true)}>新增服务器</Button>}
         {canHosts && access.has('host.host.export') && <Button icon={<ExportOutlined/>} title="导出当前筛选结果中的 SSH 主机"
           disabled={!exportIds.length || loading} loading={exporting} onClick={exportHosts}>导出 SSH</Button>}
-        {canHosts && access.has('host.host.verify') && <Button icon={<SyncOutlined/>}
-          disabled={!hosts.length || loading} onClick={() => setVerifying(true)}>验证 SSH</Button>}
-        {canHosts && <Radio.Group aria-label="SSH 验证状态" value={unverified} onChange={event => {setUnverified(event.target.value); setPage(1);}}>
-          <Radio.Button value={false}>全部</Radio.Button><Radio.Button value={true}>未验证</Radio.Button>
-        </Radio.Group>}
         <Select aria-label="接入方式" style={{width: 144}} value={kind} options={types}
           onChange={value => {setKind(value); setPage(1);}}/>
         {canLink && <Button disabled={loading || awaitingLinks || !!failures.length || panelMonitor.loadError}
@@ -426,6 +454,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
           <Space wrap>
             {terminal(details.host)}
             <Button onClick={() => hostStore.showDetail(details.host)}>主机详情</Button>
+            {syncButton(details.host)}
             {access.canManage('host', details.host.id, 'host.host.edit') &&
               <Button onClick={() => hostStore.showForm(details.host)}>编辑 SSH</Button>}
             {access.canManage('host', details.host.id, 'host.host.del') &&
@@ -464,7 +493,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
       canLink={canLink} onCancel={() => {setNewServer(false); setAttachment(null);}} onRefresh={refreshOnboarding}
       onSaved={newHostId => {setNewServer(false); setAttachment(null); refreshOnboarding(newHostId);}}/>}
     {canHosts && hostStore.formVisible && <HostForm onSaved={refresh}/>}
-    {canHosts && verifying && access.has('host.host.verify') && <BatchSync onClose={() => {setVerifying(false); refresh();}}/>}
     {canPanels && panelForm && <PanelForm record={panelForm} groups={panelGroups}
       onSaved={() => {setPanelForm(null); refresh();}} onChecked={refresh} onCancel={() => setPanelForm(null)}/>}
     {canLink && association && <LinkSettings
