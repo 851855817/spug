@@ -4,12 +4,32 @@ import {http} from 'libs';
 import HostForm from '../host/Form';
 import PanelForm from '../baota/PanelForm';
 import {buildGroupTree} from '../baota/helpers';
+import {API as EXPIRY_API, validDate} from '../server-expiry/common';
 import {canCreateGroup, GroupSelectionError, NEW_GROUP, resolveServerGroup, serverGroupOptions} from './serverGroups';
 import styles from './NewServer.module.less';
 
 const newRecord = {};
 const labels = {host: 'SSH', panel: '宝塔面板', link: '同机关联', group: '服务器分组'};
 const writeOptions = {deferResourceRefresh: true, classifyWriteErrors: true};
+
+async function registerExpiry(records, date) {
+  let hostId = records.host;
+  if (!hostId) {
+    const {sources} = await http.get('/api/baota/monitor/sources/', {params: {kind: 'panel'}});
+    const panel = sources.find(source => source.id === records.panel);
+    if (!panel) throw new Error('Missing panel record');
+    hostId = panel.linked_host_id;
+  }
+  const key = hostId ? 'host:' + hostId : 'panel:' + records.panel;
+  const url = EXPIRY_API + 'assets/' + key + '/';
+  const {asset, can_edit: canEdit} = await http.get(url);
+  if (!canEdit || asset?.key !== key) throw new Error('Cannot edit expiry date');
+  if (asset.manual_expiry === date) return;
+  await http.post(url, {
+    version: asset.version, manual_expiry: date, owner_id: asset.owner?.id ?? null,
+    followup: asset.followup, reminder_enabled: asset.reminder_enabled, exempt: asset.exempt, note: asset.note,
+  }, writeOptions);
+}
 
 function ConnectionSection({kind, selected, reason, saved, locked, onChange, children}) {
   return <section className={styles.connection} aria-label={labels[kind]}>
@@ -31,6 +51,7 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
   const inFlight = useRef(false);
   const mounted = useRef(false);
   const groupWriteStarted = useRef(false);
+  const linkSaved = useRef(false);
   const [selected, setSelected] = useState(() => ({host: target === 'host', panel: target === 'panel'}));
   const [saved, setSaved] = useState({});
   const [saving, setSaving] = useState(false);
@@ -44,6 +65,7 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
   const both = selected.host && selected.panel;
   const needsLink = both || !!attachment;
   const title = target === 'host' ? '添加并关联 SSH' : target === 'panel' ? '添加并关联宝塔' : '新增服务器';
+  const canSetExpiry = !attachment && access.has('ops.expiry.view') && access.has('ops.expiry.edit');
   const blocked = (selected.host && !saved.host && !!hostReason) || (selected.panel && !saved.panel && !!panelReason) ||
     (needsLink && !canLink) || (!!attachment && !started && !attachment.groupPath);
   const selectedKinds = ['host', 'panel'].filter(kind => selected[kind]);
@@ -83,7 +105,7 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
     let hasSavedConnection = started;
     const records = attachment ? {[attachment.kind]: attachment.record.id, ...saved} : {...saved};
     try {
-      const {name} = await form.validateFields();
+      const {name, manualExpiry} = await form.validateFields();
       const path = attachment?.groupPath ?? (newGroup ? [groupName.trim()] : existingGroup?.path);
       if (!path?.[0] || (newGroup && !canMakeNew)) {
         setGroupProblem(newGroup && canMakeNew ? '请输入分组名称。' : '请选择一个可用的服务器分组。');
@@ -128,9 +150,15 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
         setSavedGroup({path, ids: groupIds, value, label: existingGroup?.label || groupName.trim()});
         setSaved({...records});
       }
-      if (needsLink) {
+      if (needsLink && !linkSaved.current) {
         stage = 'link';
         await http.post('/api/baota/monitor/link/', {panel_id: records.panel, host_id: records.host}, writeOptions);
+        if (!mounted.current) return;
+        linkSaved.current = true;
+      }
+      if (canSetExpiry && manualExpiry) {
+        stage = 'expiry';
+        await registerExpiry(records, manualExpiry);
         if (!mounted.current) return;
       }
       message.success(attachment ? '接入已保存并关联' : '服务器已保存');
@@ -138,6 +166,10 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
       window.dispatchEvent(new Event('resource-access-changed'));
     } catch (error) {
       if (stage && mounted.current) {
+        if (stage === 'expiry') {
+          setProblem('服务器已保存，到期时间未能确认。可继续保存，或关闭后在服务器详情中设置。');
+          return;
+        }
         if (stage === 'group') {
           const detail = error instanceof GroupSelectionError ? error.message :
             typeof error === 'string' ? error : '分组未能确认，请重试。';
@@ -188,6 +220,11 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
         {newGroup && <Form.Item label="分组名称" htmlFor="new-server-group-name" required>
           <Input id="new-server-group-name" placeholder="请输入分组名称" value={groupName} maxLength={50}
             onChange={event => {setGroupName(event.target.value); setGroupProblem('');}}/>
+        </Form.Item>}
+        {canSetExpiry && <Form.Item name="manualExpiry" label="到期时间（选填）"
+          rules={[{validator: (_, value) => !value || validDate(value)
+            ? Promise.resolve() : Promise.reject(new Error('请输入有效的到期日期'))}]}>
+          <Input type="date" aria-label="到期时间"/>
         </Form.Item>}
         {existingGroup && !started && selectedKinds.some(kind => !existingGroup.ids[kind]) &&
           <p className={styles.groupHint}>保存时会补建缺少的同路径分组。</p>}

@@ -31,7 +31,8 @@ beforeEach(() => {
   mockPanel.prepare.mockResolvedValue({name: 'server', url: 'https://example.test'});
   mockHost.persist.mockResolvedValue({id: 1});
   mockPanel.persist.mockResolvedValue({id: 2});
-  http.post.mockResolvedValue({});
+  http.get.mockReset();
+  http.post.mockReset().mockResolvedValue({});
 });
 afterEach(() => {
   act(() => {ReactDOM.unmountComponentAtNode(node);});
@@ -70,6 +71,57 @@ test('all selected sections must validate before either connection is saved', as
   expect(mockHost.persist).not.toHaveBeenCalled();
   expect(mockPanel.persist).not.toHaveBeenCalled();
   expect(done).not.toHaveBeenCalled();
+});
+
+const enterExpiry = value => act(() => Simulate.change(document.querySelector('input[aria-label="到期时间"]'), {
+  target: {value},
+}));
+const expiryRecord = key => ({can_edit: true, asset: {key, version: 'v1', manual_expiry: null, owner: {id: 9},
+  followup: 'contacted', reminder_enabled: false, exempt: false, note: '原备注'}});
+
+test.each([
+  [['配置 SSH'], 'host:1', undefined],
+  [['配置宝塔面板'], 'panel:2', null],
+  [['配置宝塔面板'], 'host:91', 91],
+  [['配置 SSH', '配置宝塔面板'], 'host:1', undefined],
+])('registers one expiry date for %j under the canonical asset %s', async (selected, key, linkedHost) => {
+  if (linkedHost !== undefined) http.get.mockResolvedValueOnce({sources: [{id: 2, linked_host_id: linkedHost}]});
+  const endpoint = '/api/ops/expiry/assets/' + key + '/';
+  http.get.mockResolvedValueOnce(expiryRecord(key));
+  await render();
+  enterExpiry('2031-02-10');
+  selected.forEach(check);
+  await save();
+  expect(http.post).toHaveBeenLastCalledWith(endpoint, {version: 'v1', manual_expiry: '2031-02-10', owner_id: 9,
+    followup: 'contacted', reminder_enabled: false, exempt: false, note: '原备注'}, expect.any(Object));
+  expect(done).toHaveBeenCalledTimes(1);
+  if (selected.length === 2) expect(http.post.mock.calls.map(([path]) => path))
+    .toEqual(['/api/baota/monitor/link/', endpoint]);
+});
+
+test('a date retry does not recreate connections, repeat linking, or record an already saved date twice', async () => {
+  const key = 'host:1';
+  http.get.mockResolvedValueOnce(expiryRecord(key));
+  http.post.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('lost date response'));
+  await render();
+  enterExpiry('2031-02-10');
+  check('配置 SSH'); check('配置宝塔面板');
+  await save();
+  expect(document.body.textContent).toContain('服务器已保存，到期时间未能确认');
+  expect(done).not.toHaveBeenCalled();
+  const detail = expiryRecord(key);
+  detail.asset.manual_expiry = '2031-02-10';
+  http.get.mockResolvedValueOnce(detail);
+  await save();
+  expect(mockHost.persist).toHaveBeenCalledTimes(1);
+  expect(mockPanel.persist).toHaveBeenCalledTimes(1);
+  expect(http.post).toHaveBeenCalledTimes(2);
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+test('only users with expiry editing access see the date field', async () => {
+  await render({access: {has: code => code !== 'ops.expiry.edit'}});
+  expect(document.querySelector('input[aria-label="到期时间"]')).toBeNull();
 });
 test('retrying the remaining section does not recreate the successful SSH record', async () => {
   mockPanel.persist.mockRejectedValueOnce('面板分组已变化');
@@ -130,6 +182,7 @@ test.each([
     await render({attachment: {kind, record: {id: 91, name: '既有服务器'}, groupPath: ['生产']}});
     expect(document.querySelector('.ant-modal-title').textContent).toBe(title);
     expect(document.querySelector('#new-server-group')).toBeNull();
+    expect(document.querySelector('input[aria-label="到期时间"]')).toBeNull();
     expect(document.body.textContent).toContain('沿用服务器分组');
     await save();
     expect(target.persist).toHaveBeenCalledWith(expect.objectContaining(groupPayload), expect.any(Object));
