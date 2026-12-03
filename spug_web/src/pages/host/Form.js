@@ -94,8 +94,10 @@ export default observer(function ({onSaved, onCancel, controller, newRecord, dis
       if (!saved) return;
       message.success(t('验证成功'));
       store.formVisible = false;
-      store.fetchRecords();
-      store.fetchExtend(saved.id);
+      Promise.resolve(store.fetchRecords()).catch(() => {});
+      if (latestAccess.current?.has('host.host.verify')) {
+        Promise.resolve(store.fetchExtend(saved.id)).catch(() => {});
+      }
       if (onSaved) onSaved(saved);
     } catch (_) {
       // Validation and request errors are displayed by the form and HTTP client.

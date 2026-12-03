@@ -273,6 +273,16 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     setAssociation(panel);
   }
 
+  async function refreshOnboarding(newHostId) {
+    await refresh();
+    if (!newHostId || !access.has('host.host.verify')) return;
+    try {
+      await hostStore.fetchExtend(newHostId);
+    } catch (_) {
+      message.warning('SSH 已保存，配置信息同步失败。可在主机详情中重试同步。');
+    }
+  }
+
   function selectGroup(value) {
     setGroup(value);
     setPage(1);
@@ -451,8 +461,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     {(newServer || attachment) && <NewServer hostGroups={hostGroups} panelGroups={panelGroups}
       preferredGroup={preferredGroup} access={access} attachment={attachment}
       hostReason={newHostReason} panelReason={panelReason}
-      canLink={canLink} onCancel={() => {setNewServer(false); setAttachment(null);}} onRefresh={refresh}
-      onSaved={() => {setNewServer(false); setAttachment(null); refresh();}}/>}
+      canLink={canLink} onCancel={() => {setNewServer(false); setAttachment(null);}} onRefresh={refreshOnboarding}
+      onSaved={newHostId => {setNewServer(false); setAttachment(null); refreshOnboarding(newHostId);}}/>}
     {canHosts && hostStore.formVisible && <HostForm onSaved={refresh}/>}
     {canHosts && verifying && access.has('host.host.verify') && <BatchSync onClose={() => {setVerifying(false); refresh();}}/>}
     {canPanels && panelForm && <PanelForm record={panelForm} groups={panelGroups}

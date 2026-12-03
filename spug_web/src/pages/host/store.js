@@ -32,8 +32,8 @@ class Store {
     if (this.f_word) {
       records = records.filter(x => {
         if (includes(x.name, this.f_word)) return true
-        if (x.public_ip_address && includes(x.public_ip_address[0], this.f_word)) return true
-        return !!(x.private_ip_address && includes(x.private_ip_address[0], this.f_word));
+        return [x.hostname, ...(x.public_ip_address || []), ...(x.private_ip_address || [])]
+          .some(address => address && includes(address, this.f_word));
       });
     }
     return records
@@ -87,8 +87,9 @@ class Store {
   };
 
   fetchExtend = (id) => {
-    http.put('/api/host/', {id})
+    return http.put('/api/host/', {id})
       .then(() => this.fetchRecords())
+      .then(() => this.idMap[id])
   }
 
   fetchGroups = () => {

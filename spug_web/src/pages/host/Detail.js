@@ -60,14 +60,17 @@ export default observer(function () {
   }
 
   function handleFetch() {
-    if (!access.canManage('host', host.id, 'host.host.verify')) return;
+    if (fetching || edit || !access.canManage('host', host.id, 'host.host.verify')) return;
+    const id = host.id;
     setFetching(true);
-    http.get('/api/host/extend/', {params: {host_id: host.id}})
-      .then(res => {
-        Object.assign(host, res);
-        setHost(lds.cloneDeep(host));
-        message.success(t('同步成功'))
+    store.fetchExtend(id)
+      .then(record => {
+        if (record && store.detailVisible && store.record.id === id) {
+          setHost(lds.cloneDeep(record));
+          message.success(t('同步成功'));
+        }
       })
+      .catch(() => {})
       .finally(() => setFetching(false))
   }
 
@@ -146,15 +149,15 @@ export default observer(function () {
         labelStyle={{width: 150}}
         style={{marginTop: 24}}
         extra={<>
-          <AuthButton auth="host.host.verify" disabled={!access.canManage('host', host.id, 'host.host.verify')}
+          <AuthButton auth="host.host.verify" disabled={edit || !access.canManage('host', host.id, 'host.host.verify')}
                       type="link" loading={fetching} icon={<SyncOutlined/>} onClick={handleFetch}>{t('同步')}</AuthButton>
           {edit ? (
-            <AuthButton auth="host.host.edit" disabled={!access.canManage('host', host.id, 'host.host.edit')}
+            <AuthButton auth="host.host.edit" disabled={fetching || !access.canManage('host', host.id, 'host.host.edit')}
                         type="link" loading={loading} icon={<SaveOutlined/>} onClick={handleSubmit}>{t('保存')}</AuthButton>
           ) : (
             <AuthButton auth="host.host.edit" disabled={!access.canManage('host', host.id, 'host.host.edit')}
                         type="link" icon={<EditOutlined/>}
-                        onClick={() => access.canManage('host', host.id, 'host.host.edit') && setEdit(true)}>{t('编辑')}</AuthButton>
+                        onClick={() => !fetching && access.canManage('host', host.id, 'host.host.edit') && setEdit(true)}>{t('编辑')}</AuthButton>
           )}
         </>}
         title={<span style={{fontWeight: 500}}>{t('扩展信息')}</span>}>

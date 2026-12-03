@@ -157,20 +157,19 @@ function ComTable() {
         title={t('主机名称')}
         render={info => <Action.Button onClick={() => store.showDetail(info)}>{info.name}</Action.Button>}
         sorter={(a, b) => a.name.localeCompare(b.name)}/>
-      <Table.Column title={t('IP地址')} render={info => (
-        <div>
-          <IPAddress ip={info.public_ip_address} isPublic/>
-          <IPAddress ip={info.private_ip_address}/>
-        </div>
-      )}/>
-      <Table.Column title={t('配置信息')} render={info => (
-        <Space>
-          <Tooltip title={info.os_name}>
+      <Table.Column title={t('IP地址')} render={info =>
+        info.public_ip_address?.length || info.private_ip_address?.length
+          ? <div><IPAddress ip={info.public_ip_address} isPublic/><IPAddress ip={info.private_ip_address}/></div>
+          : <span title={t('连接地址')}>{info.hostname || '—'}</span>}/>
+      <Table.Column title={t('配置信息')} render={info => {
+        const configuration = [info.cpu > 0 && t('{}核', info.cpu), info.memory > 0 && t('{}GB', info.memory)].filter(Boolean);
+        return info.os_name || configuration.length ? <Space>
+          {icons[info.os_type] && <Tooltip title={info.os_name}>
             <Avatar shape="square" size={16} src={icons[info.os_type]}/>
-          </Tooltip>
-          <span>{t('{}核 {}GB', info.cpu, info.memory)}</span>
-        </Space>
-      )}/>
+          </Tooltip>}
+          <span>{configuration.join(' ') || info.os_name}</span>
+        </Space> : <span style={{color: 'var(--kops-muted)'}}>{t('未同步')}</span>;
+      }}/>
       <Table.Column hide title={t('到期信息')} dataIndex="expired_time" render={v => <ExpTime value={v}/>}/>
       <Table.Column hide title={t('备注信息')} dataIndex="desc"/>
       <Table.Column

@@ -9,7 +9,7 @@ import store from './store';
 jest.mock('resources/ResourceAccess', () => ({useResourceAccess: jest.fn()}));
 jest.mock('mobx-react', () => ({observer: value => value}));
 jest.mock('libs', () => ({http: {get: jest.fn(), post: jest.fn()}, hasPermission: jest.fn(), t: value => value}));
-jest.mock('./store', () => ({record: {}, detailVisible: true, groups: {}, fetchRecords: jest.fn()}));
+jest.mock('./store', () => ({record: {}, detailVisible: true, groups: {}, fetchRecords: jest.fn(), fetchExtend: jest.fn()}));
 jest.mock('antd', () => {
   const React = require('react');
   const Wrapper = ({children, extra}) => <div>{extra}{children}</div>;
@@ -31,6 +31,7 @@ beforeEach(() => {
   node = document.createElement('div'); document.body.appendChild(node);
   store.record = {id: 1, name: '主机', group_ids: [], disk: [], private_ip_address: [], public_ip_address: []};
   store.detailVisible = true; http.get.mockResolvedValue({cpu: 8}); http.post.mockResolvedValue({cpu: 4});
+  store.fetchExtend.mockResolvedValue({...store.record, os_name: 'Fixture Linux', cpu: 8});
 });
 afterEach(() => {act(() => {ReactDOM.unmountComponentAtNode(node);}); node.remove(); jest.clearAllMocks();});
 
@@ -39,7 +40,9 @@ test('verify with manage scope can synchronize independently without edit permis
   expect(button('同步')).toBeDefined(); expect(button('同步').disabled).toBe(false);
   expect(button('编辑')).toBeUndefined();
   await act(async () => {button('同步').click();});
-  expect(http.get).toHaveBeenCalledWith('/api/host/extend/', {params: {host_id: 1}});
+  expect(store.fetchExtend).toHaveBeenCalledWith(1);
+  expect(node.textContent).toContain('Fixture Linux');
+  expect(http.get).not.toHaveBeenCalled();
   expect(http.post).not.toHaveBeenCalled();
 });
 
@@ -50,6 +53,7 @@ test('edit with manage scope can save but does not grant remote synchronization'
   await act(async () => {button('保存').click();});
   expect(http.post).toHaveBeenCalledWith('/api/host/extend/', expect.objectContaining({host_id: 1}));
   expect(http.get).not.toHaveBeenCalled();
+  expect(store.fetchExtend).not.toHaveBeenCalled();
 });
 
 test('read grants block both synchronization and edits despite feature grants', () => {

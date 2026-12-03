@@ -134,7 +134,7 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
         if (!mounted.current) return;
       }
       message.success(attachment ? '接入已保存并关联' : '服务器已保存');
-      onSaved();
+      onSaved(selected.host ? records.host : undefined);
       window.dispatchEvent(new Event('resource-access-changed'));
     } catch (error) {
       if (stage && mounted.current) {
@@ -161,7 +161,7 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
     if (inFlight.current) return;
     onCancel();
     if (started || uncertain || groupWriteStarted.current) {
-      onRefresh();
+      onRefresh(saved.host);
       window.dispatchEvent(new Event('resource-access-changed'));
     }
   }
