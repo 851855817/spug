@@ -34,6 +34,13 @@ function hardwareSummary(host) {
     .filter(Boolean).join(' · ');
 }
 
+function panelHardwareSummary(configuration) {
+  if (!configuration) return '';
+  const {cpu_cores: cores, memory_mb: memory} = configuration;
+  const memoryLabel = memory >= 1024 ? Math.round(memory / 1024 * 10) / 10 + ' GB' : memory + ' MB';
+  return [cores > 0 && cores + ' 核', memory > 0 && memoryLabel].filter(Boolean).join(' · ');
+}
+
 function firstManageableGroup(groups, access) {
   for (const group of groups) {
     if (access.is_supper || group.can_manage) return group.value ?? group.key;
@@ -63,7 +70,7 @@ function AddressList({row}) {
   const sections = [
     {addresses: publicIPs, label: '公', title: '公网 IP', color: 'orange'},
     {addresses: privateIPs, label: '内', title: '内网 IP', color: 'blue'},
-    {addresses: endpoints},
+    {addresses: endpoints, ...(!row.host && {label: '面板', title: '宝塔面板访问地址'})},
   ];
   return row.addresses.length ? sections.flatMap(({addresses, label, title, color}) =>
     addresses.map(address => <div className={styles.address} key={address}>
@@ -224,6 +231,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [exporting, setExporting] = useState(false);
   const [syncingHostId, setSyncingHostId] = useState(null);
   const syncInProgress = useRef(false);
+  const [syncingPanelId, setSyncingPanelId] = useState(null);
+  const panelSyncInProgress = useRef(false);
   const {openPanel, openingIds} = usePanelLogin();
   const panelMonitor = useResourceMonitorContext('panel');
   const canLink = access.is_supper && canHosts && canPanels;
@@ -303,6 +312,30 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
       onClick={() => syncHostConfiguration(host.id)}>同步配置</Button>;
   }
 
+  async function syncPanelConfiguration(id) {
+    if (panelSyncInProgress.current) return;
+    panelSyncInProgress.current = true;
+    setSyncingPanelId(id);
+    try {
+      await http.post('/api/baota/connection/', {id});
+      await refresh();
+      message.success('宝塔配置信息已同步');
+    } catch (_) {
+      // The shared HTTP client shows the API's error.
+    } finally {
+      panelSyncInProgress.current = false;
+      setSyncingPanelId(null);
+    }
+  }
+
+  function panelSyncButton(panel, inline = false) {
+    if (!panel.has_api_key || !panel.api_base_url || !access.canManage('panel', panel.id, 'baota.panel.test')) return null;
+    return <Button type={inline ? 'link' : 'default'} size={inline ? 'small' : undefined}
+      aria-label={'同步' + panel.name + '配置'} icon={<SyncOutlined/>}
+      loading={syncingPanelId === panel.id} disabled={loading || (syncingPanelId !== null && syncingPanelId !== panel.id)}
+      onClick={() => syncPanelConfiguration(panel.id)}>同步配置</Button>;
+  }
+
   async function refreshOnboarding(newHostId) {
     await refresh();
     if (newHostId && access.has('host.host.verify')) {
@@ -380,8 +413,22 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     {title: '服务器名称', key: 'name', width: 180, sorter: (a, b) => a.name.localeCompare(b.name), showSorterTooltip: false,
       render: (_, row) => <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>{row.name}</Button>},
     {title: 'IP 地址', key: 'addresses', width: 220, render: (_, row) => <AddressList row={row}/>},
-    {title: '配置信息', key: 'configuration', width: 135, render: (_, {host}) => {
-      if (!host) return <span className={styles.muted}>—</span>;
+    {title: '配置信息', key: 'configuration', width: 160, render: (_, {host, panels}) => {
+      if (!host) {
+        const panel = panels[0];
+        const configuration = panel.server_configuration;
+        const summary = panelHardwareSummary(configuration);
+        const configured = panel.has_api_key && panel.api_base_url;
+        if (!configured) return <span className={styles.muted}>未配置宝塔 API</span>;
+        return <div>
+          {summary && <div title="宝塔 API">{summary}</div>}
+          {configuration?.system && <div className={styles.muted}>{configuration.system}</div>}
+          {!summary && !configuration?.system && <Space size={4} wrap>
+            <span className={styles.muted}>{configuration ? '无配置数据' : '未同步'}</span>
+            {panelSyncButton(panel, true)}
+          </Space>}
+        </div>;
+      }
       const summary = hardwareSummary(host);
       return <Space size={[6, 2]} wrap>
         {summary || host.os_name ? <>
@@ -465,10 +512,21 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
           <Descriptions column={1} size="small">
             <Descriptions.Item label="面板地址">{panel.url}</Descriptions.Item>
             <Descriptions.Item label="登录账号">{panel.username}</Descriptions.Item>
-            <Descriptions.Item label="API">{panel.api_checked_at ? '宝塔 ' + panel.api_version : panel.has_api_key ? '待验证' : '未配置'}</Descriptions.Item>
+            <Descriptions.Item label="API">{panel.api_version ? '宝塔 ' + panel.api_version
+              : panel.has_api_key && panel.api_base_url ? '已配置' : '未配置'}</Descriptions.Item>
+            {panelHardwareSummary(panel.server_configuration) && <Descriptions.Item label="配置信息">
+              {panelHardwareSummary(panel.server_configuration)}
+            </Descriptions.Item>}
+            {panel.server_configuration?.system && <Descriptions.Item label="操作系统">
+              {panel.server_configuration.system}
+            </Descriptions.Item>}
+            {panel.server_configuration?.synced_at && <Descriptions.Item label="配置同步时间">
+              {panel.server_configuration.synced_at}
+            </Descriptions.Item>}
           </Descriptions>
           <Space wrap>
             {panelAction(panel)}
+            {panelSyncButton(panel)}
             {access.canManage('panel', panel.id, 'baota.panel.edit') &&
               <Button onClick={() => setPanelForm(panel)}>编辑宝塔</Button>}
             {canLink && <Button onClick={() => startLink(panel)}>关联设置</Button>}

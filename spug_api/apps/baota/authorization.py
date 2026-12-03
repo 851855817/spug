@@ -2,8 +2,9 @@
 from apps.account import access
 
 
-def panel_view(user, panel):
+def panel_view(user, panel, configuration=None):
     result = panel.to_view()
+    result['server_configuration'] = configuration
     if panel.group_id not in access.group_ids(user, 'panel'):
         result['group_id'] = None
     return result

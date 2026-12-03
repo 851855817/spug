@@ -8,13 +8,16 @@ from apps.account.models import ResourceGroupOwner
 from .authorization import panel_view
 from .models import Panel, PanelGroup
 from .security import encrypt_secret, SecretError
+from .server_configuration import read_configurations
 from .validation import api_configuration, parse_body, positive_id, text, panel_url
 
 
 class PanelView(View):
     @auth('baota.panel.view')
     def get(self, request):
-        return json_response([panel_view(request.user, panel) for panel in access.scope(request.user, 'panel')])
+        panels = list(access.scope(request.user, 'panel'))
+        configurations = read_configurations(panels)
+        return json_response([panel_view(request.user, panel, configurations.get(panel.pk)) for panel in panels])
 
     def post(self, request):
         try:
@@ -66,7 +69,7 @@ class PanelView(View):
                 if not record_id and user.is_supper and data.get('auto_link', True) is True:
                     from .resource_monitor.service import auto_link
                     auto_link(user, panel_id=panel.pk)
-            return json_response(panel_view(user, panel))
+            return json_response(panel_view(user, panel, read_configurations([panel]).get(panel.pk)))
         except (ValueError, SecretError) as exc:
             return json_response(error=str(exc))
         except (Panel.DoesNotExist, PanelGroup.DoesNotExist):

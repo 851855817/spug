@@ -7,6 +7,7 @@ from libs.worker_authorization import guard
 from .authorization import panel_access, panel_view
 from .client import PanelAPIError, PanelClient, inspect_certificate
 from .models import Panel
+from .server_configuration import save_configuration
 from .validation import is_linux_system, parse_body, positive_id
 
 
@@ -35,7 +36,8 @@ class ConnectionView(View):
             if not updated:
                 raise PanelAPIError('API 配置已变更，请重新测试连接')
             panel.api_checked_at, panel.api_version = checked_at, version
-            return json_response(panel_view(request.user, panel))
+            configuration = save_configuration(panel, result, checked_at)
+            return json_response(panel_view(request.user, panel, configuration))
         except (ValueError, PanelAPIError) as exc:
             return json_response(error=str(exc))
         except Panel.DoesNotExist:

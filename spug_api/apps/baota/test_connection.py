@@ -212,6 +212,41 @@ class ConnectionAPITests(TestCase):
         self.assertEqual(changed['api_version'], '')
         self.assertEqual(changed['api_config_revision'], saved['api_config_revision'] + 1)
 
+    def test_system_configuration_is_available_without_ssh_or_monitoring(self):
+        record = self.configured()
+        with patch('apps.baota.connection_views.PanelClient.request', return_value={
+            'version': '12.0.1', 'system': 'Debian GNU/Linux 12', 'cpuNum': 4, 'memTotal': 3968,
+            'ip': '198.51.100.20', 'memRealUsed': 281, 'unexpected': 'fixture-only',
+        }) as request:
+            synced = self.request('post', '/baota/connection/', {'id': record['id']})
+            listed, = self.request('get', '/baota/')
+        request.assert_called_once_with('/system', action='GetSystemTotal')
+        expected = {'cpu_cores': 4, 'memory_mb': 3968, 'system': 'Debian GNU/Linux 12',
+                    'synced_at': synced['api_checked_at']}
+        self.assertEqual(synced['server_configuration'], expected)
+        self.assertEqual(listed['server_configuration'], expected)
+
+        saved = self.request('post', '/baota/', dict(listed, name='renamed'))
+        self.assertEqual(saved['server_configuration'], expected)
+        changed = self.request('post', '/baota/', dict(saved, api_key='changed-key'))
+        self.assertIsNone(changed['server_configuration'])
+        self.assertIsNone(self.request('get', '/baota/')[0]['server_configuration'])
+
+    def test_system_configuration_omits_invalid_metrics_and_preserves_scope(self):
+        record = self.configured()
+        with patch('apps.baota.connection_views.PanelClient.request', return_value={
+            'version': '13.1.0', 'system': 'Ubuntu 24.04', 'cpuNum': True, 'memTotal': -1,
+        }):
+            response = self.request('post', '/baota/connection/', {'id': record['id']})
+        self.assertIsNone(response['server_configuration']['cpu_cores'])
+        self.assertIsNone(response['server_configuration']['memory_mb'])
+        self.assertEqual(response['server_configuration']['system'], 'Ubuntu 24.04')
+        self.authenticate(self.make_user('unassigned', perms={'panel': ['view', 'test']}))
+        self.assertEqual(self.request('get', '/baota/'), [])
+        with patch('apps.baota.connection_views.PanelClient.request') as request:
+            self.request('post', '/baota/connection/', {'id': record['id']}, success=False)
+        request.assert_not_called()
+
     def test_edit_permission_required_for_connection_and_certificate_checks(self):
         record = self.configured()
         self.authenticate(self.make_user('readonly', perms={'panel': ['view']}))
