@@ -5,6 +5,16 @@ export class GroupSelectionError extends Error {}
 const endpoints = {host: '/api/host/group/', panel: '/api/baota/group/'};
 const kinds = ['host', 'panel'];
 
+export function serverGroupPath(nodes, id, parent = []) {
+  if (!id) return undefined;
+  for (const node of nodes) {
+    const path = [...parent, node.title ?? node.name];
+    if ((node.value ?? node.key) === id) return path;
+    const child = serverGroupPath(node.children || [], id, path);
+    if (child) return child;
+  }
+}
+
 function indexTree(nodes, access, entries = new Map(), parent = []) {
   for (const node of nodes) {
     const path = [...parent, node.title ?? node.name];

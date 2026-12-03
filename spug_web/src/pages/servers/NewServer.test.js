@@ -120,3 +120,24 @@ test('a successful API response without a record identifier blocks blind retry',
   expect(document.body.textContent).toContain('保存结果未确认');
   expect(done).not.toHaveBeenCalled();
 });
+
+test.each([
+  ['host', '添加并关联宝塔', mockPanel, mockHost, {group_id: 19}, {host_id: 91, panel_id: 2}],
+  ['panel', '添加并关联 SSH', mockHost, mockPanel, {group_ids: [8]}, {host_id: 1, panel_id: 91}],
+])('adding a connection to an existing %s inherits its group and retries only the association',
+  async (kind, title, target, existing, groupPayload, linkPayload) => {
+    http.post.mockRejectedValueOnce('fixture link failed');
+    await render({attachment: {kind, record: {id: 91, name: '既有服务器'}, groupPath: ['生产']}});
+    expect(document.querySelector('.ant-modal-title').textContent).toBe(title);
+    expect(document.querySelector('#new-server-group')).toBeNull();
+    expect(document.body.textContent).toContain('沿用服务器分组');
+    await save();
+    expect(target.persist).toHaveBeenCalledWith(expect.objectContaining(groupPayload), expect.any(Object));
+    expect(existing.persist).not.toHaveBeenCalled();
+    expect(http.post).toHaveBeenCalledWith('/api/baota/monitor/link/', linkPayload, expect.any(Object));
+    expect(done).not.toHaveBeenCalled();
+    await save();
+    expect(target.persist).toHaveBeenCalledTimes(1);
+    expect(http.post).toHaveBeenCalledTimes(2);
+    expect(done).toHaveBeenCalledTimes(1);
+  });

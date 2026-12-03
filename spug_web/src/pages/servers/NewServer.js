@@ -23,14 +23,15 @@ function ConnectionSection({kind, selected, reason, saved, locked, onChange, chi
 }
 
 export default function NewServer({hostGroups, panelGroups, preferredGroup, access, hostReason, panelReason,
-  canLink, onCancel, onSaved, onRefresh}) {
+  canLink, onCancel, onSaved, onRefresh, attachment}) {
   const [form] = Form.useForm();
+  const target = attachment && (attachment.kind === 'host' ? 'panel' : 'host');
   const host = useRef(null);
   const panel = useRef(null);
   const inFlight = useRef(false);
   const mounted = useRef(false);
   const groupWriteStarted = useRef(false);
-  const [selected, setSelected] = useState({host: false, panel: false});
+  const [selected, setSelected] = useState(() => ({host: target === 'host', panel: target === 'panel'}));
   const [saved, setSaved] = useState({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState('');
@@ -41,6 +42,10 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
   const [savedGroup, setSavedGroup] = useState(null);
   const started = !!(saved.host || saved.panel);
   const both = selected.host && selected.panel;
+  const needsLink = both || !!attachment;
+  const title = target === 'host' ? '添加并关联 SSH' : target === 'panel' ? '添加并关联宝塔' : '新增服务器';
+  const blocked = (selected.host && !saved.host && !!hostReason) || (selected.panel && !saved.panel && !!panelReason) ||
+    (needsLink && !canLink) || (!!attachment && !started && !attachment.groupPath);
   const selectedKinds = ['host', 'panel'].filter(kind => selected[kind]);
   const availableKinds = selectedKinds.length ? selectedKinds :
     ['host', 'panel'].filter(kind => !(kind === 'host' ? hostReason : panelReason));
@@ -48,7 +53,7 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
   const defaultGroup = groups.find(option => availableKinds.some(kind => preferredGroup === kind + ':' + option.ids[kind])) ||
     groups.find(option => selectedKinds.length && availableKinds.every(kind => option.ids[kind])) ||
     groups.find(option => availableKinds.some(kind => option.ids[kind]));
-  const value = groupChoice ?? defaultGroup?.value;
+  const value = attachment ? JSON.stringify(attachment.groupPath) : groupChoice ?? defaultGroup?.value;
   const existingGroup = savedGroup || groups.find(option => option.value === value);
   const canMakeNew = availableKinds.length > 0 && availableKinds.every(kind => canCreateGroup(access, kind));
   const newGroup = value === NEW_GROUP;
@@ -69,16 +74,17 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
 
   async function submit() {
     if (inFlight.current || uncertain || (!selected.host && !selected.panel)) return;
-    if ((selected.host && !saved.host && hostReason) || (selected.panel && !saved.panel && panelReason) || (both && !canLink)) return;
+    if (blocked) return;
 
     inFlight.current = true;
     setSaving(true);
     setProblem('');
     let stage;
-    const records = {...saved};
+    let hasSavedConnection = started;
+    const records = attachment ? {[attachment.kind]: attachment.record.id, ...saved} : {...saved};
     try {
       const {name} = await form.validateFields();
-      const path = newGroup ? [groupName.trim()] : existingGroup?.path;
+      const path = attachment?.groupPath ?? (newGroup ? [groupName.trim()] : existingGroup?.path);
       if (!path?.[0] || (newGroup && !canMakeNew)) {
         setGroupProblem(newGroup && canMakeNew ? '请输入分组名称。' : '请选择一个可用的服务器分组。');
         return;
@@ -116,28 +122,31 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
         }
         if (!created?.id) throw new Error('Missing record identifier');
         records[kind] = created.id;
+        hasSavedConnection = true;
         setSavedGroup({path, ids: groupIds, value, label: existingGroup?.label || groupName.trim()});
         setSaved({...records});
       }
-      if (both) {
+      if (needsLink) {
         stage = 'link';
         await http.post('/api/baota/monitor/link/', {panel_id: records.panel, host_id: records.host}, writeOptions);
         if (!mounted.current) return;
       }
-      message.success('服务器已保存');
+      message.success(attachment ? '接入已保存并关联' : '服务器已保存');
       onSaved();
       window.dispatchEvent(new Event('resource-access-changed'));
     } catch (error) {
       if (stage && mounted.current) {
         if (stage === 'group') {
-          setGroupProblem(error instanceof GroupSelectionError ? error.message :
-            typeof error === 'string' ? error : '分组未能确认，请重试。');
+          const detail = error instanceof GroupSelectionError ? error.message :
+            typeof error === 'string' ? error : '分组未能确认，请重试。';
+          if (attachment) setProblem(detail);
+          else setGroupProblem(detail);
           return;
         }
         const unknown = stage !== 'link' && typeof error !== 'string';
         setUncertain(unknown);
         setProblem(unknown ? labels[stage] + '保存结果未确认。请关闭窗口后刷新列表核对，避免重复创建。'
-          : labels[stage] + '保存失败。' + (records.host || records.panel
+          : labels[stage] + '保存失败。' + (hasSavedConnection
             ? '已保存的接入会保留，重试时继续处理剩余步骤。' : '请检查错误提示后重试。'));
       }
     } finally {
@@ -155,41 +164,55 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
     }
   }
 
-  return <Modal open title="新增服务器" width={880} className={styles.modal}
-    okText={started ? '继续保存' : '保存服务器'}
+  return <Modal open title={title} width={attachment ? 680 : 880} className={styles.modal}
+    okText={started ? (attachment ? '重试关联' : '继续保存') : attachment ? '保存并关联' : '保存服务器'}
     onOk={submit} onCancel={close} maskClosable={false} confirmLoading={saving}
     closable={!saving} keyboard={!saving} cancelButtonProps={{disabled: saving}}
-    okButtonProps={{disabled: uncertain || (!selected.host && !selected.panel) || (selected.host && !saved.host && !!hostReason) ||
-      (selected.panel && !saved.panel && !!panelReason) || (both && !canLink)}}>
-    <Form className={styles.base} form={form} name="server-base" layout="vertical" disabled={saving || started}>
-      <Form.Item name="name" label="服务器名称" rules={[{required: true, whitespace: true, message: '请输入服务器名称'}]}>
+    okButtonProps={{disabled: uncertain || (!selected.host && !selected.panel) || !!blocked}}>
+    <Form className={attachment ? undefined : styles.base} form={form} name="server-base" layout="vertical"
+      initialValues={attachment ? {name: attachment.record.name} : undefined} disabled={saving || started}>
+      <Form.Item name="name" label={target === 'panel' ? '面板名称' : target === 'host' ? '主机名称' : '服务器名称'}
+        rules={[{required: true, whitespace: true, message: attachment ? '请输入名称' : '请输入服务器名称'}]}>
         <Input autoFocus maxLength={100} placeholder="例如：生产服务器"/>
       </Form.Item>
-      <Form.Item label="所属分组" htmlFor="new-server-group" required
-        validateStatus={groupProblem ? 'error' : undefined} help={groupProblem || undefined}>
-        <Select id="new-server-group" aria-label="所属分组" placeholder="请选择服务器分组" showSearch optionFilterProp="label"
-          value={newGroup || existingGroup ? value : undefined}
-          options={groupOptions}
-          onChange={choice => {setGroupChoice(choice); setGroupProblem('');}}/>
-      </Form.Item>
-      {newGroup && <Form.Item label="分组名称" htmlFor="new-server-group-name" required>
-        <Input id="new-server-group-name" placeholder="请输入分组名称" value={groupName} maxLength={50}
-          onChange={event => {setGroupName(event.target.value); setGroupProblem('');}}/>
-      </Form.Item>}
-      {existingGroup && !started && selectedKinds.some(kind => !existingGroup.ids[kind]) &&
-        <p className={styles.groupHint}>保存时会补建缺少的同路径分组。</p>}
+      {!attachment && <>
+        <Form.Item label="所属分组" htmlFor="new-server-group" required
+          validateStatus={groupProblem ? 'error' : undefined} help={groupProblem || undefined}>
+          <Select id="new-server-group" aria-label="所属分组" placeholder="请选择服务器分组" showSearch optionFilterProp="label"
+            value={newGroup || existingGroup ? value : undefined}
+            options={groupOptions}
+            onChange={choice => {setGroupChoice(choice); setGroupProblem('');}}/>
+        </Form.Item>
+        {newGroup && <Form.Item label="分组名称" htmlFor="new-server-group-name" required>
+          <Input id="new-server-group-name" placeholder="请输入分组名称" value={groupName} maxLength={50}
+            onChange={event => {setGroupName(event.target.value); setGroupProblem('');}}/>
+        </Form.Item>}
+        {existingGroup && !started && selectedKinds.some(kind => !existingGroup.ids[kind]) &&
+          <p className={styles.groupHint}>保存时会补建缺少的同路径分组。</p>}
+      </>}
     </Form>
-    <p className={styles.hint}>选择需要的连接方式，可仅填一项，也可同时配置。</p>
-    <div className={styles.connections}>
-      <ConnectionSection kind="host" selected={selected.host} reason={saved.host ? '' : hostReason}
-        locked={saving || started} saved={saved.host} onChange={select}>
-        <HostForm controller={host} newRecord={newRecord} disabled={saving}/>
-      </ConnectionSection>
-      <ConnectionSection kind="panel" selected={selected.panel} reason={saved.panel ? '' : panelReason}
-        locked={saving || started} saved={saved.panel} onChange={select}>
-        <PanelForm controller={panel} record={newRecord} groups={panelGroups} disabled={saving}/>
-      </ConnectionSection>
-    </div>
+    {attachment ? <>
+      {attachment.groupPath && <p className={styles.hint}>沿用服务器分组：{attachment.groupPath.join(' / ')}</p>}
+      {!started && target === 'host' && <HostForm controller={host} newRecord={newRecord} disabled={saving} includeDescription/>}
+      {!started && target === 'panel' &&
+        <PanelForm controller={panel} record={newRecord} groups={panelGroups} disabled={saving} includeDescription/>}
+      <Alert className={styles.feedback} showIcon type={blocked ? 'warning' : 'info'}
+        message={!attachment.groupPath ? '请先为当前服务器设置分组。' :
+          !canLink ? '当前账号无权关联服务器。' : (target === 'host' ? hostReason : panelReason) ||
+          (started ? '接入已保存，可继续关联到当前服务器。' : '请确认新接入属于当前服务器。')}/>
+    </> : <>
+      <p className={styles.hint}>选择需要的连接方式，可仅填一项，也可同时配置。</p>
+      <div className={styles.connections}>
+        <ConnectionSection kind="host" selected={selected.host} reason={saved.host ? '' : hostReason}
+          locked={saving || started} saved={saved.host} onChange={select}>
+          <HostForm controller={host} newRecord={newRecord} disabled={saving}/>
+        </ConnectionSection>
+        <ConnectionSection kind="panel" selected={selected.panel} reason={saved.panel ? '' : panelReason}
+          locked={saving || started} saved={saved.panel} onChange={select}>
+          <PanelForm controller={panel} record={newRecord} groups={panelGroups} disabled={saving}/>
+        </ConnectionSection>
+      </div>
+    </>}
     {both && <Alert className={styles.feedback} showIcon type={canLink ? 'info' : 'warning'}
       message={canLink ? '保存后将 SSH 与宝塔关联为同一台服务器。请确认两者属于同一台机器。'
         : '同时接入需要管理员权限，请选用一种接入方式。'}/>}

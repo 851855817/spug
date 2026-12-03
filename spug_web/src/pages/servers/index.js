@@ -10,7 +10,6 @@ import ResourceMonitorSwitch, {ResourceMonitorProvider, useResourceMonitorContex
 import {http} from 'libs';
 import {useResourceAccess} from 'resources/ResourceAccess';
 import {quotaText} from 'resources/access';
-import {canManageGroup} from 'resources/groupAccess';
 import HostDetail from '../host/Detail';
 import HostForm from '../host/Form';
 import hostStore from '../host/store';
@@ -20,7 +19,7 @@ import usePanelLogin from '../baota/usePanelLogin';
 import LinkSettings from '../server-monitor/LinkSettings';
 import {buildServers, filterServers} from './inventory';
 import NewServer from './NewServer';
-import {canCreateGroup} from './serverGroups';
+import {canCreateGroup, serverGroupPath} from './serverGroups';
 
 const types = [
   {value: '', label: '全部接入方式'}, {value: 'host', label: '仅 SSH'},
@@ -146,8 +145,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [newServer, setNewServer] = useState(false);
+  const [attachment, setAttachment] = useState(null);
   const [panelForm, setPanelForm] = useState(null);
-  const [continueWith, setContinueWith] = useState(null);
   const [association, setAssociation] = useState(null);
   const {openPanel, openingIds} = usePanelLogin();
   const panelMonitor = useResourceMonitorContext('panel');
@@ -164,9 +163,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const panelReason = !canAddPanel ? '需要新增宝塔面板权限'
     : quotaReason || (failures.includes('宝塔') ? '宝塔分组读取失败，请先刷新' : '') ||
       (!panelGroupAvailable && !access.has('baota.group.manage') ? '需要可管理的宝塔分组，请联系管理员' : '');
-  const groups = [
-    ...groupedTree(hostGroups, 'host'), ...groupedTree(buildGroupTree(panelGroups), 'panel'),
-  ];
+  const panelTree = buildGroupTree(panelGroups);
+  const groups = [...groupedTree(hostGroups, 'host'), ...groupedTree(panelTree, 'panel')];
   const hostGroupTree = groups.filter(node => node.value.startsWith('host:'));
   const panelGroupTree = groups.filter(node => node.value.startsWith('panel:'));
   const filterTree = [
@@ -183,6 +181,10 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     kind, word, groupKeys: groupDescendants.get(group), targetKey,
   });
   const details = allRows.find(row => row.sourceKeys.includes(detailsKey));
+  const hostGroupPath = details?.host?.group_ids?.map(id => serverGroupPath(hostGroups, id)).find(Boolean);
+  const panelGroupPath = serverGroupPath(panelTree, details?.panels[0]?.group_id);
+  const attachPanelReason = panelReason || (!hostGroupPath ? '请先为当前服务器设置分组' : '');
+  const attachHostReason = newHostReason || (!panelGroupPath ? '请先为当前服务器设置分组' : '');
   const selectedPage = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
 
   useEffect(() => {
@@ -199,38 +201,9 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     if (targetKey) history.replace('/servers');
   }
 
-  function hostForm(record = {}, step = null) {
-    setContinueWith(step);
-    hostStore.showForm(record);
-  }
-
-  function createHost(step = null) {
-    const chosen = group?.startsWith('host:') ? Number(group.slice(5)) : undefined;
-    const id = canManageGroup(hostGroups, chosen, access) ? chosen : defaultHostGroup;
-    hostForm({group_ids: id ? [Number(id)] : [], ...(step?.panel ? {name: step.panel.name} : {})}, step);
-  }
-
-  function createPanel(host) {
-    setPanelForm({record: host ? {name: host.name} : {}, linkedHost: host});
-  }
-
-  function startLink(panel, hostId) {
+  function startLink(panel) {
     if (!canLink) return;
-    setAssociation({panel, hostId});
-  }
-
-  function saveHost(saved) {
-    const step = continueWith;
-    setContinueWith(null);
-    refresh();
-    if (step?.panel) startLink(step.panel, saved.id);
-  }
-
-  function savePanel(saved) {
-    const linkedHost = panelForm.linkedHost;
-    setPanelForm(null);
-    refresh();
-    if (linkedHost) startLink(saved, linkedHost.id);
+    setAssociation(panel);
   }
 
   function remove(kind, record) {
@@ -329,7 +302,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
             {terminal(details.host)}
             <Button onClick={() => hostStore.showDetail(details.host)}>主机详情</Button>
             {access.canManage('host', details.host.id, 'host.host.edit') &&
-              <Button onClick={() => hostForm(details.host)}>编辑 SSH</Button>}
+              <Button onClick={() => hostStore.showForm(details.host)}>编辑 SSH</Button>}
             {access.canManage('host', details.host.id, 'host.host.del') &&
               <Button danger onClick={() => remove('host', details.host)}>删除 SSH</Button>}
           </Space>
@@ -347,7 +320,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
           <Space wrap>
             {panelAction(panel)}
             {access.canManage('panel', panel.id, 'baota.panel.edit') &&
-              <Button onClick={() => setPanelForm({record: panel})}>编辑宝塔</Button>}
+              <Button onClick={() => setPanelForm(panel)}>编辑宝塔</Button>}
             {canLink && <Button onClick={() => startLink(panel)}>关联设置</Button>}
             {access.canManage('panel', panel.id, 'baota.panel.del') &&
               <Button danger onClick={() => remove('panel', panel)}>删除宝塔</Button>}
@@ -355,25 +328,25 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
           {panel.has_api_key && access.canManage('panel', panel.id, 'baota.panel.login') &&
             <a href={panel.url} target="_blank" rel="noopener noreferrer">手动登录</a>}
         </Card>)}
-        {canLink && details.host && <Button disabled={!!panelReason} title={panelReason || undefined}
-          onClick={() => createPanel(details.host)}>添加并关联宝塔</Button>}
+        {canLink && details.host && <Button disabled={loading || !!attachPanelReason} title={attachPanelReason || undefined}
+          onClick={() => setAttachment({kind: 'host', record: details.host, groupPath: hostGroupPath})}>添加并关联宝塔</Button>}
         {canLink && !details.host && !!details.panels.length &&
-          <Button disabled={!!standaloneHostReason} title={standaloneHostReason || undefined}
-            onClick={() => createHost({panel: details.panels[0]})}>添加并关联 SSH</Button>}
+          <Button disabled={loading || !!attachHostReason} title={attachHostReason || undefined}
+            onClick={() => setAttachment({kind: 'panel', record: details.panels[0], groupPath: panelGroupPath})}>添加并关联 SSH</Button>}
       </Space>}
     </Drawer>
     {canHosts && hostStore.detailVisible && hosts.some(host => host.id === hostStore.record.id) && <HostDetail/>}
-    {newServer && <NewServer hostGroups={hostGroups} panelGroups={panelGroups} preferredGroup={group} access={access}
+    {(newServer || attachment) && <NewServer hostGroups={hostGroups} panelGroups={panelGroups}
+      preferredGroup={group} access={access} attachment={attachment}
       hostReason={newHostReason} panelReason={panelReason}
-      canLink={canLink} onCancel={() => setNewServer(false)} onRefresh={refresh}
-      onSaved={() => {setNewServer(false); refresh();}}/>}
-    {canHosts && hostStore.formVisible && <HostForm onSaved={saveHost} onCancel={() => setContinueWith(null)}/>}
-    {canPanels && panelForm && <PanelForm record={panelForm.record} groups={panelGroups} selectedGroup={newPanelGroup}
-      onSaved={savePanel} onChecked={refresh} onGroupCreated={refresh} onCancel={() => setPanelForm(null)}/>}
+      canLink={canLink} onCancel={() => {setNewServer(false); setAttachment(null);}} onRefresh={refresh}
+      onSaved={() => {setNewServer(false); setAttachment(null); refresh();}}/>}
+    {canHosts && hostStore.formVisible && <HostForm onSaved={refresh}/>}
+    {canPanels && panelForm && <PanelForm record={panelForm} groups={panelGroups} selectedGroup={newPanelGroup}
+      onSaved={() => {setPanelForm(null); refresh();}} onChecked={refresh} onCancel={() => setPanelForm(null)}/>}
     {canLink && association && <LinkSettings
-      card={{...association.panel, panel_id: association.panel.id, address: association.panel.url,
-        linked_host_id: panelMonitor.sources[association.panel.id]?.linked_host_id}}
-      suggestedHostId={association.hostId}
+      card={{...association, panel_id: association.id, address: association.url,
+        linked_host_id: panelMonitor.sources[association.id]?.linked_host_id}}
       onCancel={() => setAssociation(null)}
       onSaved={() => {setAssociation(null); refresh();}}/>}
   </div>;

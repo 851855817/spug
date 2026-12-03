@@ -6,7 +6,7 @@ import { buildGroupTree, inferAPIBaseURL } from './helpers';
 import {canAssignGroups, canChangeResourceGroups, manageableGroupTree} from 'resources/groupAccess';
 
 export default function PanelForm({record, groups, selectedGroup, onCancel, onSaved, onChecked, onGroupCreated,
-  controller, disabled = false}) {
+  controller, disabled = false, includeDescription = false}) {
   const access = useResourceAccess();
   const latestAccess = useRef(access);
   latestAccess.current = access;
@@ -256,7 +256,7 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
                    rules={[{required: !record.id, message: '请输入登录密码'}]}>
           <Input.Password maxLength={4096} autoComplete="new-password" placeholder={record.id ? '已设置，留空不修改' : '请输入宝塔面板密码'}/>
         </Form.Item>
-        {!controller && <Form.Item name="desc" label="备注">
+        {(!controller || includeDescription) && <Form.Item name="desc" label="备注">
           <Input.TextArea maxLength={500} rows={2} showCount placeholder="可填写用途、客户等信息"/>
         </Form.Item>}
         {controller ? <Collapse ghost>

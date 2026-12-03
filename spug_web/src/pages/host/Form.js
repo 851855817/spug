@@ -13,7 +13,7 @@ import styles from './index.module.less';
 import {useResourceAccess} from 'resources/ResourceAccess';
 import {canAssignGroups, canChangeResourceGroups, manageableGroupTree} from 'resources/groupAccess';
 
-export default observer(function ({onSaved, onCancel, controller, newRecord, disabled = false} = {}) {
+export default observer(function ({onSaved, onCancel, controller, newRecord, disabled = false, includeDescription = false} = {}) {
   const access = useResourceAccess();
   const latestAccess = useRef(access);
   latestAccess.current = access;
@@ -188,7 +188,7 @@ export default observer(function ({onSaved, onCancel, controller, newRecord, dis
             {fileList.length === 0 ? <Button loading={uploading} icon={<UploadOutlined/>}>{t('点击上传')}</Button> : null}
           </Upload>
         </Form.Item>}
-        {!controller && <Form.Item name="desc" label={t('备注信息')}>
+        {(!controller || includeDescription) && <Form.Item name="desc" label={t('备注信息')}>
           <Input.TextArea placeholder={t('请输入主机备注信息')}/>
         </Form.Item>}
       </Form>
