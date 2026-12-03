@@ -5,6 +5,7 @@ from django.views import View
 from apps.account import access
 from apps.account.models import ResourceGroupOwner, Role
 from libs import auth, json_response
+from .resource_monitor.models import ResourceMonitorPreference
 from .validation import parse_body, positive_id, text
 
 
@@ -155,6 +156,74 @@ def update_groups(user, action, selected, destination, name):
         return {'groups': result, 'path': path}
 
 
+def destination_path(data):
+    path = data.get('destination', [])
+    if not isinstance(path, list) or any(not isinstance(part, str) or not part or len(part) > 50 for part in path):
+        raise ValueError('目标分组无效')
+    return path
+
+
+def move_server(user, host_id, panel_ids, path):
+    with access.quota_transaction():
+        user, permissions = access.permissions(user.pk)
+        if host_id:
+            host_action = 'host.group.move' if 'host.group.move' in permissions else 'host.host.edit'
+            access.require(user, VIEW['host'], host_action)
+        if panel_ids:
+            access.require(user, VIEW['panel'], 'baota.panel.edit')
+
+        selections = {'host': [host_id] if host_id else [], 'panel': panel_ids}
+        resources = {}
+        for kind, ids in selections.items():
+            access.require_resources(user, kind, ids, manage=True)
+            resources[kind] = list(access.model(kind).objects.select_for_update().filter(pk__in=ids).order_by('pk'))
+            if len(resources[kind]) != len(ids):
+                raise ValueError('服务器接入已变化，请刷新后重试')
+            if not user.is_supper and any(access.owner_id(kind, item) != user.pk for item in resources[kind]):
+                access.reject(user, '仅资源归属账号或管理员可移动服务器分组')
+
+        links = ResourceMonitorPreference.objects
+        if host_id:
+            linked_panels = set(links.filter(linked_host_id=host_id).values_list('panel_id', flat=True))
+            if linked_panels != set(panel_ids):
+                raise ValueError('服务器的接入记录已变化或超出管理范围，请刷新后重试')
+        elif len(panel_ids) != 1 or links.filter(panel_id__in=panel_ids, linked_host_id__isnull=False).exists():
+            raise ValueError('服务器的接入记录已变化或超出管理范围，请刷新后重试')
+
+        trees = {kind: {group.pk: group for group in access.group_model(kind).objects.select_for_update().order_by('pk')}
+                 for kind in KINDS if user.is_supper or VIEW[kind] in permissions}
+        if not any(group_path(tree, tree[pk]) == path for kind, tree in trees.items()
+                   for pk in access.group_ids(user, kind) if pk in tree):
+            raise ValueError('目标分组已变化或无权访问，请刷新后重试')
+        target = {kind: resolve_parent(user, trees[kind], kind, path) for kind in KINDS if resources[kind]}
+        if host_id:
+            host = resources['host'][0]
+            preserved = list(host.groups.exclude(pk__in=access.group_ids(user, 'host', manage=True))
+                             .values_list('pk', flat=True))
+            host.groups.set([*preserved, target['host']])
+        if panel_ids:
+            access.model('panel').objects.filter(pk__in=panel_ids).update(group_id=target['panel'])
+    return {'path': path}
+
+
+class ServerMembershipView(View):
+    @auth('host.group.move|host.host.edit|baota.panel.edit')
+    def post(self, request):
+        try:
+            data = parse_body(request)
+            host_id = positive_id(data.get('host_id'), required=False)
+            panel_ids = data.get('panel_ids', [])
+            access.identifiers(panel_ids)
+            path = destination_path(data)
+            if not path or not (host_id or panel_ids) or len(set(panel_ids)) != len(panel_ids):
+                raise ValueError('请选择服务器和目标分组')
+            return json_response(move_server(request.user, host_id, panel_ids, path))
+        except ValueError as exc:
+            return json_response(error=str(exc))
+        except IntegrityError:
+            return json_response(error='服务器或分组已变化，请刷新后重试')
+
+
 class ServerGroupsView(View):
     @auth('host.group.add|host.group.edit|host.group.move|host.group.del|baota.group.manage')
     def post(self, request):
@@ -171,10 +240,7 @@ class ServerGroupsView(View):
                     raise ValueError('新增分组参数无效')
             else:
                 selected = {kind: positive_id(pk) for kind, pk in selected.items()}
-            destination = data.get('destination', [])
-            if not isinstance(destination, list) or any(not isinstance(part, str) or not part or len(part) > 50
-                                                        for part in destination):
-                raise ValueError('目标分组无效')
+            destination = destination_path(data)
             name = text(data, 'name', '分组名称', 50) if action in ('create', 'rename') else None
             return json_response(update_groups(request.user, action, selected, destination, name))
         except ValueError as exc:

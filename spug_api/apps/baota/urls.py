@@ -3,7 +3,7 @@ from django.db import transaction
 from .views import GroupView, PanelView
 from .connection_views import CertificateView, ConnectionView
 from .login_views import LoginView
-from .server_groups import ServerGroupsView
+from .server_groups import ServerGroupsView, ServerMembershipView
 from .upload_views import UploadBundlesView, UploadFileView, UploadSealView, UploadDiscardView
 from .task_views import (TasksView, TaskDetailView, TaskActionView, TaskOptionsView,
                          TaskResourcesView, TaskCatalogView)
@@ -22,6 +22,7 @@ urlpatterns = [
     path('', PanelView.as_view()),
     path('group/', GroupView.as_view()),
     path('server-groups/', ServerGroupsView.as_view()),
+    path('server-groups/membership/', ServerMembershipView.as_view()),
     path('connection/', ConnectionView.as_view()),
     path('login/', transaction.non_atomic_requests(LoginView.as_view())),
     path('certificate/', CertificateView.as_view()),

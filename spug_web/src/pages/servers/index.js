@@ -22,7 +22,7 @@ import LinkSettings from '../server-monitor/LinkSettings';
 import {buildServers, filterServers, serverAddresses, serverGroupTree} from './inventory';
 import NewServer from './NewServer';
 import GroupManager from './GroupManager';
-import {canCreateGroup, serverGroupPath} from './serverGroups';
+import {canCreateGroup, serverGroupOptions, serverGroupPath} from './serverGroups';
 import styles from './index.module.less';
 
 const types = [
@@ -211,6 +211,10 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [kind, setKind] = useState('');
   const [word, setWord] = useState('');
   const [group, setGroup] = useState();
+  const [moveServerKey, setMoveServerKey] = useState(null);
+  const [moveDestination, setMoveDestination] = useState();
+  const [movingServer, setMovingServer] = useState(false);
+  const moveInProgress = useRef(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [newServer, setNewServer] = useState(false);
@@ -254,6 +258,10 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   });
   const exportIds = rows.filter(row => row.host).map(row => row.host.id);
   const details = allRows.find(row => row.sourceKeys.includes(detailsKey));
+  const movingRow = allRows.find(row => row.key === moveServerKey);
+  const moveOptions = movingRow ? serverGroupOptions({host: hostGroups, panel: panelTree},
+    {host: !!movingRow.host, panel: movingRow.panels.length > 0}, access)
+    .filter(option => option.value.startsWith('[')) : [];
   const hostGroupPath = details?.host?.group_ids?.map(id => serverGroupPath(hostGroups, id)).find(Boolean);
   const panelGroupPath = serverGroupPath(panelTree, details?.panels[0]?.group_id);
   const attachPanelReason = panelReason || (!hostGroupPath ? '请先为当前服务器设置分组' : '');
@@ -340,6 +348,43 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     setGroup(value);
     setPage(1);
     if (targetKey) closeDetails();
+  }
+
+  function canMoveServer(row) {
+    return !!row && sourcesOf(row).every(({kind, id}) => {
+      const owned = access.is_supper || (kind === 'host' ? access.hosts : access.panels)
+        ?.some(record => record.id === id && record.source === 'owned');
+      return owned && (kind === 'host' ? access.canManage(kind, id, 'host.group.move') ||
+        access.canManage(kind, id, 'host.host.edit') : access.canManage(kind, id, 'baota.panel.edit'));
+    });
+  }
+
+  function moveButton(row, inline = false) {
+    if (!canMoveServer(row)) return null;
+    return <Button type={inline ? 'link' : 'default'} size={inline ? 'small' : undefined} disabled={unavailable || awaitingLinks}
+      onClick={() => {setMoveDestination(undefined); setMoveServerKey(row.key);}}>移动分组</Button>;
+  }
+
+  async function moveServer() {
+    const destination = moveOptions.find(option => option.value === moveDestination);
+    if (unavailable || awaitingLinks || !destination || !canMoveServer(movingRow) || moveInProgress.current) return;
+    moveInProgress.current = true;
+    setMovingServer(true);
+    try {
+      const result = await http.post('/api/baota/server-groups/membership/', {
+        host_id: movingRow.host?.id ?? null, panel_ids: movingRow.panels.map(panel => panel.id),
+        destination: destination.path,
+      });
+      setMoveServerKey(null);
+      await refresh();
+      selectGroup(JSON.stringify(result.path));
+      message.success('服务器已移动至「' + result.path.join(' / ') + '」');
+    } catch (_) {
+      // The shared HTTP client reports the server's error.
+    } finally {
+      moveInProgress.current = false;
+      setMovingServer(false);
+    }
   }
 
   async function exportHosts() {
@@ -437,10 +482,11 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
       {row.host && <Tag>SSH</Tag>}
       {!!row.panels.length && <Tag>{row.panels.length > 1 ? '宝塔 × ' + row.panels.length : '宝塔'}</Tag>}
     </Space>},
-    {title: '操作', key: 'actions', width: 200, render: (_, row) => <Space wrap size={8}>
+    {title: '操作', key: 'actions', width: 250, render: (_, row) => <Space wrap size={8}>
       {row.host && terminal(row.host)}
       {row.panels.length === 1 && panelAction(row.panels[0])}
       {row.panels.length > 1 && <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>打开宝塔…</Button>}
+      {moveButton(row, true)}
       <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>管理</Button>
     </Space>},
   ];
@@ -482,6 +528,12 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     </GroupListSplit>
     <Drawer title={details?.name} open={!!details} width="min(560px, 100vw)" onClose={closeDetails}>
       {details && <Space direction="vertical" size="middle" style={{width: '100%'}}>
+        <Space wrap>
+          <span>分组</span>
+          <span>{[...groups.values()].filter(item => item.branches.some(branch =>
+            details.groupKeys.includes(branch.kind + ':' + branch.id))).map(item => item.path.join(' / ')).join('、') || '未分组'}</span>
+          {moveButton(details)}
+        </Space>
         <ServerMonitorControl key={details.key} row={details} access={access}
           unavailable={unavailable} onMissingPanelAPI={setMonitorPanelId}/>
         {details.host && <Card size="small" title="SSH">
@@ -535,6 +587,14 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
             onClick={() => setAttachment({kind: 'panel', record: details.panels[0], groupPath: panelGroupPath})}>添加并关联 SSH</Button>}
       </Space>}
     </Drawer>
+    {movingRow && <Modal open title={'移动服务器分组 · ' + movingRow.name} zIndex={1010}
+      okText="移动" cancelText="取消" confirmLoading={movingServer} maskClosable={false}
+      onOk={moveServer} onCancel={() => {if (!moveInProgress.current) setMoveServerKey(null);}}
+      okButtonProps={{disabled: unavailable || awaitingLinks || !canMoveServer(movingRow) || !moveDestination}}>
+      <Select showSearch aria-label="目标分组" placeholder="选择目标分组" optionFilterProp="label"
+        notFoundContent="没有可用分组" style={{width: '100%'}} value={moveDestination} onChange={setMoveDestination}
+        options={moveOptions.map(({value, label}) => ({value, label}))} disabled={movingServer}/>
+    </Modal>}
     {canHosts && hostStore.detailVisible && hosts.some(host => host.id === hostStore.record.id) && <HostDetail/>}
     {(newServer || attachment) && <NewServer hostGroups={hostGroups} panelGroups={panelGroups}
       preferredGroup={preferredGroup} access={access} attachment={attachment}
