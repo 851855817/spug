@@ -1,8 +1,10 @@
 """Permission scoped, shared snapshots and database backed sampling admission."""
 import hashlib
+import ipaddress
 import json
 import math
 import uuid
+from collections import defaultdict
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -12,6 +14,7 @@ from django.utils import timezone
 
 from apps.host.models import Host, Group
 from apps.account import access as resources
+from apps.account.resource_models import ResourceAccessAudit
 from libs.worker_authorization import guard
 from apps.setting.models import Setting
 from apps.baota.models import Panel
@@ -182,6 +185,98 @@ def link(user, data):
             resources.audit(resources.current_user(user), panel.created_by, 'resource_link_changed',
                             panel_id=panel.pk, before_host_id=before, after_host_id=host.pk if host else None)
     return {'ok': True}
+
+
+def _literal_ip(value):
+    if not isinstance(value, str) or '%' in value:
+        return None
+    value = value.strip()
+    if value.startswith('[') and value.endswith(']'):
+        value = value[1:-1]
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    address = getattr(address, 'ipv4_mapped', None) or address
+    if address.is_unspecified or address.is_loopback or address.is_link_local or address.is_multicast:
+        return None
+    return address
+
+
+def _panel_ip(url):
+    try:
+        return _literal_ip(urlsplit(url).hostname)
+    except ValueError:
+        return None
+
+
+def _host_ips(hostname, public_ips):
+    addresses = {_literal_ip(hostname)}
+    try:
+        values = json.loads(public_ips) if public_ips else []
+    except (ValueError, TypeError):
+        values = []
+    if isinstance(values, list):
+        addresses.update(_literal_ip(value) for value in values)
+    return addresses - {None}
+
+
+def _auto_match_pairs():
+    hosts_by_ip = defaultdict(set)
+    panels_by_ip = defaultdict(set)
+    for pk, creator, owner, hostname, public_ips in Host.objects.values_list(
+            'pk', 'created_by_id', 'resource_ownership__owner_id', 'hostname', 'hostextend__public_ip_address'):
+        for address in _host_ips(hostname, public_ips):
+            hosts_by_ip[owner or creator, address].add(pk)
+    for pk, creator, owner, url in Panel.objects.values_list(
+            'pk', 'created_by_id', 'resource_ownership__owner_id', 'url'):
+        address = _panel_ip(url)
+        if address:
+            panels_by_ip[owner or creator, address].add(pk)
+    candidates_by_host = defaultdict(set)
+    candidates_by_panel = defaultdict(set)
+    ambiguous_hosts, ambiguous_panels = set(), set()
+    for key in hosts_by_ip.keys() & panels_by_ip.keys():
+        hosts, panels = hosts_by_ip[key], panels_by_ip[key]
+        if len(hosts) != 1 or len(panels) != 1:
+            ambiguous_hosts.update(hosts)
+            ambiguous_panels.update(panels)
+            continue
+        host_id, = hosts
+        panel_id, = panels
+        candidates_by_host[host_id].add(panel_id)
+        candidates_by_panel[panel_id].add(host_id)
+
+    links = dict(Preference.objects.exclude(linked_host_id=None).values_list('panel_id', 'linked_host_id'))
+    occupied_hosts = set(links.values())
+    manually_unlinked = {
+        detail.get('panel_id') for detail in ResourceAccessAudit.objects.filter(
+            event='resource_link_changed').values_list('detail', flat=True)
+        if isinstance(detail, dict) and 'after_host_id' in detail and detail['after_host_id'] is None
+    }
+    for panel_id, candidates in sorted(candidates_by_panel.items()):
+        if len(candidates) != 1 or panel_id in links or panel_id in manually_unlinked or panel_id in ambiguous_panels:
+            continue
+        host_id = next(iter(candidates))
+        if host_id not in occupied_hosts and host_id not in ambiguous_hosts and len(candidates_by_host[host_id]) == 1:
+            yield host_id, panel_id
+
+
+def auto_link(user, *, host_id=None, panel_id=None):
+    user = resources.admin(user)
+    linked = 0
+    # Keep matching and linking under the same graph lock used by manual links,
+    # resource edits and transfers. The matching code only reads saved addresses.
+    with resources.quota_transaction():
+        user = resources.admin(user)
+        for candidate_host, candidate_panel in _auto_match_pairs():
+            if host_id is not None and candidate_host != host_id:
+                continue
+            if panel_id is not None and candidate_panel != panel_id:
+                continue
+            link(user, {'host_id': candidate_host, 'panel_id': candidate_panel})
+            linked += 1
+    return {'linked': linked}
 
 
 def _private_key():

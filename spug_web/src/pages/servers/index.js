@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {observer} from 'mobx-react';
 import {Redirect, useHistory, useLocation} from 'react-router-dom';
-import {Alert, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Select, Space, Tag, TreeSelect} from 'antd';
+import {Alert, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Select, Space, Tag, TreeSelect, message} from 'antd';
 import {DownOutlined, PlusOutlined, ReloadOutlined} from '@ant-design/icons';
 import {Breadcrumb} from 'components';
 import Table from 'components/ResizableTable';
@@ -148,6 +148,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [attachment, setAttachment] = useState(null);
   const [panelForm, setPanelForm] = useState(null);
   const [association, setAssociation] = useState(null);
+  const [matching, setMatching] = useState(false);
   const {openPanel, openingIds} = usePanelLogin();
   const panelMonitor = useResourceMonitorContext('panel');
   const canLink = access.is_supper && canHosts && canPanels;
@@ -204,6 +205,24 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   function startLink(panel) {
     if (!canLink) return;
     setAssociation(panel);
+  }
+
+  async function matchExisting() {
+    if (!canLink || matching) return;
+    setMatching(true);
+    try {
+      const {linked} = await http.post('/api/baota/monitor/link/', {auto_match: true});
+      if (linked) {
+        message.success('已合并 ' + linked + ' 台服务器');
+        await refresh();
+      } else {
+        message.info('没有找到可唯一匹配的同 IP 记录');
+      }
+    } catch (_) {
+      // The shared HTTP client displays request errors.
+    } finally {
+      setMatching(false);
+    }
   }
 
   function remove(kind, record) {
@@ -271,6 +290,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
         <Button icon={<ReloadOutlined/>} onClick={refresh} loading={loading}>刷新</Button>
         {(canAddHost || canAddPanel) && <Button type="primary" icon={<PlusOutlined/>}
           disabled={loading} onClick={() => setNewServer(true)}>新增服务器</Button>}
+        {canLink && <Button disabled={loading || awaitingLinks || !!failures.length || panelMonitor.loadError}
+          loading={matching} onClick={matchExisting}>合并同 IP</Button>}
         {access.has('ops.expiry.view') && <Button onClick={() => history.push('/host/expiry')}>到期管理</Button>}
         <Dropdown menu={{items: operations, onClick: ({key}) => history.push(key === 'host' ? '/host/tools' : '/baota/tools')}}>
           <Button>更多 <DownOutlined/></Button>

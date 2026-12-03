@@ -48,6 +48,7 @@ class HostView(View):
             Argument('keep_pkey', type=bool, default=False),
             Argument('auth_mode', required=False, filter=lambda value: value in ('key', 'password')),
             Argument('keep_password', type=bool, default=False),
+            Argument('auto_link', type=bool, default=True),
             Argument('desc', required=False),
             Argument('password', required=False, strip=False,
                      filter=lambda value: isinstance(value, str) and len(value) <= 4096 and
@@ -73,6 +74,7 @@ class HostView(View):
                     access.require_groups(request.user, 'host', selected_groups, manage=True)
             authorize_groups(existing, form.group_ids)
             auth_mode = form.pop('auth_mode')
+            should_auto_link = form.pop('auto_link')
             keep_password = form.pop('keep_password')
             same_endpoint = existing is not None and (existing.port or 22) == form.port and all(
                 getattr(existing, field) == form[field] for field in ('hostname', 'username'))
@@ -149,6 +151,9 @@ class HostView(View):
                     preserved = list(host.groups.exclude(pk__in=access.group_ids(
                         request.user, 'host', manage=True)).values_list('pk', flat=True))
                     host.groups.set(preserved + group_ids)
+                if not form.id and request.user.is_supper and should_auto_link:
+                    from apps.baota.resource_monitor.service import auto_link
+                    auto_link(request.user, host_id=host.pk)
             response = host.to_view()
             response['group_ids'] = list(host.groups.filter(pk__in=access.group_ids(
                 request.user, 'host')).values_list('pk', flat=True))

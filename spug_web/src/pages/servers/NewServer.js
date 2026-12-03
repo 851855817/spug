@@ -114,7 +114,9 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
       for (const [index, [kind, connection]] of validate.entries()) {
         stage = kind;
         const group = kind === 'host' ? {group_ids: [groupIds.host]} : {group_id: groupIds.panel};
-        const created = await connection.persist({...prepared[index].value, ...group}, writeOptions);
+        const payload = {...prepared[index].value, ...group};
+        if (needsLink) payload.auto_link = false;
+        const created = await connection.persist(payload, writeOptions);
         if (!mounted.current) return;
         if (created === false) {
           setProblem(labels[kind] + '未保存，请检查连接配置。');

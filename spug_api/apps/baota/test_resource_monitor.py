@@ -8,13 +8,13 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import IntegrityError, close_old_connections, connection, transaction
-from django.test import TransactionTestCase
+from django.test import RequestFactory, TransactionTestCase
 from django.urls import resolve
 from django.utils import timezone
 
 from apps.account.models import Role
 from apps.account import access
-from apps.host.models import Host, Group
+from apps.host.models import Host, HostExtend, Group
 from apps.setting.models import Setting
 from . import models
 from . import tests as legacy
@@ -111,6 +111,56 @@ class ResourceMonitorTests(TransactionTestCase):
                 self.assertNotIn(secret, serialized)
         self.assertEqual(self.cards(), [])
 
+    def test_registering_panel_with_unique_ip_merges_and_reduces_quota_count(self):
+        host = self.host()
+        Host.objects.filter(pk=host.pk).update(hostname='fixture.example')
+        HostExtend.objects.create(host=host, cpu=1, memory=1, private_ip_address='["192.168.1.10"]',
+                                  public_ip_address='["192.0.2.10"]')
+        panel = self.panel(url='https://192.0.2.10:8888/entry')
+        source, = self.request('get', '/baota/monitor/sources/', {'kind': 'panel'})['sources']
+        self.assertEqual(source['linked_host_id'], host.pk)
+        self.assertEqual(source['id'], panel['id'])
+        self.assertFalse(source['enabled'])
+        self.assertEqual(access.quota_usage(self.admin)['used'], 1)
+
+    def test_registering_ssh_after_panel_uses_the_same_match_rule(self):
+        from apps.host.views import HostView
+        panel = self.panel(url='https://192.0.2.10:8888/entry')
+        group = Group.objects.create(name='SSH')
+        request = RequestFactory().post('/host/', {'name': 'SSH', 'hostname': '192.0.2.10',
+                                        'port': 22, 'username': 'root', 'group_ids': [group.pk]},
+                                        content_type='application/json')
+        request.user = self.admin
+        with patch('apps.host.views._do_host_verify', return_value=True):
+            result = json.loads(HostView.as_view()(request).content)
+        self.assertFalse(result['error'], result)
+        self.assertEqual(models.ResourceMonitorPreference.objects.get(panel_id=panel['id']).linked_host_id,
+                         result['data']['id'])
+
+    def test_auto_match_handles_existing_ipv6_records_and_skips_explicit_unlink(self):
+        host = self.host()
+        Host.objects.filter(pk=host.pk).update(hostname='2001:db8:0:0:0:0:0:10')
+        panel = self.panel(url='https://[2001:db8::10]:8888/entry', auto_link=False)
+        path = '/baota/monitor/link/'
+        self.assertEqual(self.request('post', path, {'auto_match': True})['linked'], 1)
+        self.request('post', path, {'panel_id': panel['id'], 'host_id': None})
+        self.assertEqual(self.request('post', path, {'auto_match': True})['linked'], 0)
+        self.assertIsNone(models.ResourceMonitorPreference.objects.get(panel_id=panel['id']).linked_host_id)
+
+    def test_auto_match_rejects_ambiguous_ips_and_different_owners(self):
+        host = self.host()
+        self.host(name='Same IP')
+        panel = self.panel(url='https://192.0.2.10:8888/entry', auto_link=False)
+        path = '/baota/monitor/link/'
+        self.assertEqual(self.request('post', path, {'auto_match': True})['linked'], 0)
+        Host.objects.exclude(pk=host.pk).delete()
+        owner = self.make_user('separate-owner')
+        access.set_policy(self.admin, owner, 5)
+        access.transfer(self.admin, 'panel', panel['id'], owner)
+        self.assertEqual(self.request('post', path, {'auto_match': True})['linked'], 0)
+        self.authenticate(owner)
+        self.request('post', path, {'auto_match': True}, success=False)
+
     def test_settings_requires_strict_boolean_and_never_collects(self):
         panel = self.configured_panel()
         api, ssh = self.collectors()
@@ -160,8 +210,8 @@ class ResourceMonitorTests(TransactionTestCase):
         self.request('post', '/baota/monitor/sample/', {'key': 'panel:' + str(panel.pk), 'interval': 30}, success=False)
         self.request('get', '/baota/monitor/sources/', {'kind': 'panel'}, success=False)
 
-    def test_same_address_requires_explicit_link_and_only_enabled_sources_merge(self):
-        host, panel = self.host(), self.configured_panel(url='https://192.0.2.10:8888/entry')
+    def test_explicit_link_merges_only_enabled_sources(self):
+        host, panel = self.host(), self.configured_panel(url='https://192.0.2.10:8888/entry', auto_link=False)
         self.enable(host, 'host')
         self.enable(panel)
         self.assertEqual(len(self.cards()), 2)

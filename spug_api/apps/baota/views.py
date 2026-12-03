@@ -63,6 +63,9 @@ class PanelView(View):
                 if record_id:
                     access.require_resources(user, 'panel', [record_id], manage=True)
                 panel.save()
+                if not record_id and user.is_supper and data.get('auto_link', True) is True:
+                    from .resource_monitor.service import auto_link
+                    auto_link(user, panel_id=panel.pk)
             return json_response(panel_view(user, panel))
         except (ValueError, SecretError) as exc:
             return json_response(error=str(exc))
