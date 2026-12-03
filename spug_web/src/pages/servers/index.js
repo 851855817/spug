@@ -95,7 +95,7 @@ function ServerGroupList({tree, selected, total, onSelect, tools, onTool}) {
   </Card>;
 }
 
-function ServerMonitorControl({row, access, unavailable, compact}) {
+function ServerMonitorControl({row, access, unavailable, onMissingPanelAPI, compact}) {
   const {byKind} = useResourceMonitorContext();
   const sources = sourcesOf(row);
   const anchor = row.host ? {kind: 'host', id: row.host.id} : {kind: 'panel', id: row.panels[0].id};
@@ -115,6 +115,11 @@ function ServerMonitorControl({row, access, unavailable, compact}) {
 
   async function save(enabled) {
     if (inFlight.current || !ready || !canEdit) return;
+    const panel = row.panels[0];
+    if (enabled && !row.host && (!panel.api_base_url || !panel.has_api_key)) {
+      onMissingPanelAPI(panel.id);
+      return;
+    }
     inFlight.current = true;
     setSaving(true);
     setFailed(false);
@@ -226,6 +231,9 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const [newServer, setNewServer] = useState(false);
   const [attachment, setAttachment] = useState(null);
   const [panelForm, setPanelForm] = useState(null);
+  const [monitorPanelId, setMonitorPanelId] = useState(null);
+  const monitorPanel = panels.find(panel => panel.id === monitorPanelId);
+  const canConfigurePanel = !!monitorPanel && access.canManage('panel', monitorPanel.id, 'baota.panel.edit');
   const [association, setAssociation] = useState(null);
   const [matching, setMatching] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -441,7 +449,8 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     }},
     {title: '监控', key: 'monitor', width: 110, render: (_, row) => <Space size={6}>
       <ServerMonitor row={row}/>
-      {details?.key !== row.key && <ServerMonitorControl row={row} access={access} unavailable={unavailable} compact/>}
+      {details?.key !== row.key && <ServerMonitorControl row={row} access={access} unavailable={unavailable}
+        onMissingPanelAPI={setMonitorPanelId} compact/>}
     </Space>},
     {title: '接入方式', key: 'status', width: 180, render: (_, row) => <Space wrap size={[0, 4]}>
       {row.host && <Tag>SSH</Tag>}
@@ -492,7 +501,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     <Drawer title={details?.name} open={!!details} width="min(560px, 100vw)" onClose={closeDetails}>
       {details && <Space direction="vertical" size="middle" style={{width: '100%'}}>
         <ServerMonitorControl key={details.key} row={details} access={access}
-          unavailable={unavailable}/>
+          unavailable={unavailable} onMissingPanelAPI={setMonitorPanelId}/>
         {details.host && <Card size="small" title="SSH">
           <Descriptions column={1} size="small">
             <Descriptions.Item label="连接地址">{details.host.hostname}:{details.host.port}</Descriptions.Item>
@@ -528,7 +537,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
             {panelAction(panel)}
             {panelSyncButton(panel)}
             {access.canManage('panel', panel.id, 'baota.panel.edit') &&
-              <Button onClick={() => setPanelForm(panel)}>编辑宝塔</Button>}
+              <Button onClick={() => setPanelForm({record: panel})}>编辑宝塔</Button>}
             {canLink && <Button onClick={() => startLink(panel)}>关联设置</Button>}
             {access.canManage('panel', panel.id, 'baota.panel.del') &&
               <Button danger onClick={() => remove('panel', panel)}>删除宝塔</Button>}
@@ -551,7 +560,18 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
       canLink={canLink} onCancel={() => {setNewServer(false); setAttachment(null);}} onRefresh={refreshOnboarding}
       onSaved={newHostId => {setNewServer(false); setAttachment(null); refreshOnboarding(newHostId);}}/>}
     {canHosts && hostStore.formVisible && <HostForm onSaved={refresh}/>}
-    {canPanels && panelForm && <PanelForm record={panelForm} groups={panelGroups}
+    <Modal open={!!monitorPanel} title="开启监控需要宝塔 API" okText="去配置" zIndex={1010}
+      focusTriggerAfterClose={!panelForm?.focusAPI}
+      onCancel={() => setMonitorPanelId(null)} onOk={() => {
+        if (!canConfigurePanel) return;
+        setMonitorPanelId(null);
+        setPanelForm({record: monitorPanel, focusAPI: true});
+      }} footer={canConfigurePanel ? undefined : <Button type="primary" onClick={() => setMonitorPanelId(null)}>知道了</Button>}>
+      {monitorPanel && (canConfigurePanel
+        ? `请先为「${monitorPanel.name}」配置宝塔 API。`
+        : `请联系管理员为「${monitorPanel.name}」配置宝塔 API。`)}
+    </Modal>
+    {canPanels && panelForm && <PanelForm record={panelForm.record} focusAPI={panelForm.focusAPI} groups={panelGroups}
       onSaved={() => {setPanelForm(null); refresh();}} onChecked={refresh} onCancel={() => setPanelForm(null)}/>}
     {canLink && association && <LinkSettings
       card={{...association, panel_id: association.id, address: association.url,

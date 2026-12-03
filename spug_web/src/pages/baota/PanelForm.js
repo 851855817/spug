@@ -6,7 +6,7 @@ import { buildGroupTree, inferAPIBaseURL } from './helpers';
 import {canAssignGroups, canChangeResourceGroups, manageableGroupTree} from 'resources/groupAccess';
 
 export default function PanelForm({record, groups, selectedGroup, onCancel, onSaved, onChecked, onGroupCreated,
-  controller, disabled = false, includeDescription = false}) {
+  controller, disabled = false, includeDescription = false, focusAPI = false}) {
   const access = useResourceAccess();
   const latestAccess = useRef(access);
   latestAccess.current = access;
@@ -192,13 +192,15 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
     </Typography.Paragraph>
     <Form.Item name="api_base_url" label="API 基础地址" extra="默认从面板地址自动提取，去掉登录安全入口；已有或手动填写的地址保留，反向代理可包含路径前缀。"
                rules={[{validator: validateAPIURL}]}>
-      <Input maxLength={2048} placeholder="自动读取上方地址，特殊情况可手动修改" autoComplete="off"/>
+      <Input autoFocus={focusAPI && record.has_api_key} maxLength={2048}
+        placeholder="自动读取上方地址，特殊情况可手动修改" autoComplete="off"/>
     </Form.Item>
     {/^http:/i.test(apiAddress) && <Alert type="warning" showIcon style={{marginBottom: 16}}
       message="此 API 地址使用明文 HTTP，密钥签名和请求内容将通过未加密连接发送。"/>}
     <Form.Item name="api_key" label="API 密钥"
                extra={record.has_api_key ? '已加密保存。留空保留原密钥，输入新密钥则替换。' : '密钥加密保存，保存后无法查看。'}>
-      <Input.Password maxLength={4096} autoComplete="new-password" visibilityToggle={false} disabled={clearingKey}
+      <Input.Password autoFocus={focusAPI && !record.has_api_key} maxLength={4096}
+                      autoComplete="new-password" visibilityToggle={false} disabled={clearingKey}
                       placeholder={record.has_api_key ? '已设置，留空不修改' : '请输入宝塔 API 密钥'}/>
     </Form.Item>
     {record.has_api_key && <Form.Item name="clear_api_key" valuePropName="checked">
@@ -231,7 +233,7 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
             initialValues={{group_id: selectedGroup || undefined, ...record,
               api_base_url: record.api_base_url || inferAPIBaseURL(record.url), api_key: '', clear_api_key: false}}>
         {!controller && <Form.Item name="name" label="面板名称" rules={[{required: true, whitespace: true, message: '请输入面板名称'}]}>
-          <Input maxLength={100} placeholder="例如：客户 A · 生产服务器" autoFocus/>
+          <Input maxLength={100} placeholder="例如：客户 A · 生产服务器" autoFocus={!focusAPI}/>
         </Form.Item>}
         {!controller && <Form.Item name="group_id" hidden={!!record.id && !record.group_id} label="所属分组" rules={[{required: !record.id, message: '请选择分组'}]}
                    extra={!canChangeGroups ? '管理员分配的资源保留原分组；改组需由资源归属账号或管理员操作。' : undefined}>
@@ -279,7 +281,8 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
       </Form>
   </>;
   if (controller) return content;
-  return <Modal open title={record.id ? '编辑宝塔面板' : '添加宝塔面板'} width={680} maskClosable={false}
+  return <Modal open title={focusAPI ? '配置宝塔 API' : record.id ? '编辑宝塔面板' : '添加宝塔面板'} width={680} maskClosable={false}
+    zIndex={focusAPI ? 1010 : undefined}
     bodyStyle={{maxHeight: '65vh', overflowY: 'auto'}}
     confirmLoading={saving} okButtonProps={{disabled: !!saveReason || creatingGroup}}
     cancelButtonProps={{disabled: creatingGroup}} onCancel={() => {if (!creatingGroup) onCancel();}}
