@@ -73,9 +73,12 @@ test('all selected sections must validate before either connection is saved', as
   expect(done).not.toHaveBeenCalled();
 });
 
-const enterExpiry = value => act(() => Simulate.change(document.querySelector('input[aria-label="到期时间"]'), {
-  target: {value},
-}));
+const enterExpiry = value => {
+  const input = document.querySelector('input[aria-label="到期时间"]');
+  act(() => Simulate.mouseDown(input));
+  act(() => Simulate.change(input, {target: {value}}));
+  act(() => Simulate.keyDown(input, {which: 13}));
+};
 const expiryRecord = key => ({can_edit: true, asset: {key, version: 'v1', manual_expiry: null, owner: {id: 9},
   followup: 'contacted', reminder_enabled: false, exempt: false, note: '原备注'}});
 

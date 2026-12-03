@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Checkbox, Form, Input, Modal, Select, Tag, message} from 'antd';
+import {Alert, Checkbox, DatePicker, Form, Input, Modal, Select, Tag, message} from 'antd';
+import moment from 'moment';
 import {http} from 'libs';
 import HostForm from '../host/Form';
 import PanelForm from '../baota/PanelForm';
@@ -11,6 +12,7 @@ import styles from './NewServer.module.less';
 const newRecord = {};
 const labels = {host: 'SSH', panel: '宝塔面板', link: '同机关联', group: '服务器分组'};
 const writeOptions = {deferResourceRefresh: true, classifyWriteErrors: true};
+const dateFormat = 'YYYY-MM-DD';
 
 async function registerExpiry(records, date) {
   let hostId = records.host;
@@ -222,9 +224,12 @@ export default function NewServer({hostGroups, panelGroups, preferredGroup, acce
             onChange={event => {setGroupName(event.target.value); setGroupProblem('');}}/>
         </Form.Item>}
         {canSetExpiry && <Form.Item name="manualExpiry" label="到期时间（选填）"
+          getValueProps={value => ({value: value ? moment(value, dateFormat, true) : null})}
+          getValueFromEvent={(_, value) => value}
           rules={[{validator: (_, value) => !value || validDate(value)
             ? Promise.resolve() : Promise.reject(new Error('请输入有效的到期日期'))}]}>
-          <Input type="date" aria-label="到期时间"/>
+          <DatePicker aria-label="到期时间" format={dateFormat} placeholder="请选择到期日期"
+            style={{width: '100%'}} allowClear/>
         </Form.Item>}
         {existingGroup && !started && selectedKinds.some(kind => !existingGroup.ids[kind]) &&
           <p className={styles.groupHint}>保存时会补建缺少的同路径分组。</p>}
