@@ -1,12 +1,12 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {observer} from 'mobx-react';
 import {Redirect, useHistory, useLocation} from 'react-router-dom';
-import {Alert, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Select, Space, Tag, TreeSelect, message} from 'antd';
+import {Alert, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Select, Space, Switch, Tag, TreeSelect, message} from 'antd';
 import {DownOutlined, PlusOutlined, ReloadOutlined} from '@ant-design/icons';
 import {Breadcrumb} from 'components';
 import Table from 'components/ResizableTable';
 import ResourceMonitorButton from 'components/ResourceMonitorButton';
-import ResourceMonitorSwitch, {ResourceMonitorProvider, useResourceMonitorContext} from 'components/ResourceMonitorSwitch';
+import {ResourceMonitorProvider, useResourceMonitorContext} from 'components/ResourceMonitorSwitch';
 import {http} from 'libs';
 import {useResourceAccess} from 'resources/ResourceAccess';
 import {quotaText} from 'resources/access';
@@ -66,6 +66,56 @@ function ServerMonitor({row}) {
   const active = source => (source.kind === 'panel' ? panels : hosts).sources[source.id]?.enabled;
   const target = sources.find(active) || sources[0];
   return <ResourceMonitorButton key={target.kind + ':' + target.id} kind={target.kind} id={target.id} name={row.name}/>;
+}
+
+function ServerMonitorControl({row, access, unavailable}) {
+  const {byKind} = useResourceMonitorContext();
+  const sources = sourcesOf(row);
+  const anchor = row.host ? {kind: 'host', id: row.host.id} : {kind: 'panel', id: row.panels[0].id};
+  const inFlight = useRef(false);
+  const mounted = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const canEdit = sources.every(({kind, id}) => access.canManage(kind, id, 'monitor.server.configure'));
+  const states = sources.map(({kind, id}) => byKind[kind]?.sources[id]);
+  const loadError = sources.some(({kind}) => byKind[kind]?.loadError);
+  const ready = !unavailable && !loadError && states.every(Boolean);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {mounted.current = false;};
+  }, []);
+
+  async function save(enabled) {
+    if (inFlight.current || !ready || !canEdit) return;
+    inFlight.current = true;
+    setSaving(true);
+    setFailed(false);
+    try {
+      const result = await http.post('/api/baota/monitor/settings/', {
+        ...anchor, server: true, enabled, sources: row.sourceKeys,
+      });
+      if (!Array.isArray(result?.sources)) throw new Error('Missing monitor settings');
+      byKind.host.applySources(result.sources.filter(source => source.kind === 'host'));
+      byKind.panel.applySources(result.sources.filter(source => source.kind === 'panel'));
+    } catch (_) {
+      if (mounted.current) setFailed(true);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  }
+
+  return <Card size="small">
+    <Space>
+      <label htmlFor="server-monitor-enabled">服务器监控</label>
+      <Switch id="server-monitor-enabled" size="small" aria-label="服务器监控"
+        checked={states.some(source => source?.enabled === true)} loading={saving}
+        disabled={!ready || !canEdit} onChange={save}/>
+    </Space>
+    {loadError && <div role="alert">监控状态加载失败，请刷新</div>}
+    {failed && <div role="alert">监控设置保存失败，请刷新后重试</div>}
+  </Card>;
 }
 
 export function LegacyServers({location}) {
@@ -310,14 +360,12 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     </Card>
     <Drawer title={details?.name} open={!!details} width="min(560px, 100vw)" onClose={closeDetails}>
       {details && <Space direction="vertical" size="middle" style={{width: '100%'}}>
+        <ServerMonitorControl key={details.key} row={details} access={access}
+          unavailable={loading || !!failures.length || (canPanels && panelMonitor.loadError)}/>
         {details.host && <Card size="small" title="SSH">
           <Descriptions column={1} size="small">
             <Descriptions.Item label="连接地址">{details.host.hostname}:{details.host.port}</Descriptions.Item>
             <Descriptions.Item label="登录用户">{details.host.username}</Descriptions.Item>
-            <Descriptions.Item label="监控">
-              <ResourceMonitorSwitch kind="host" id={details.host.id} name={details.host.name}
-                canEdit={access.canManage('host', details.host.id, 'monitor.server.configure')}/>
-            </Descriptions.Item>
           </Descriptions>
           <Space wrap>
             {terminal(details.host)}
@@ -333,10 +381,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
             <Descriptions.Item label="面板地址">{panel.url}</Descriptions.Item>
             <Descriptions.Item label="登录账号">{panel.username}</Descriptions.Item>
             <Descriptions.Item label="API">{panel.api_checked_at ? '宝塔 ' + panel.api_version : panel.has_api_key ? '待验证' : '未配置'}</Descriptions.Item>
-            <Descriptions.Item label="监控">
-              <ResourceMonitorSwitch kind="panel" id={panel.id} name={panel.name}
-                canEdit={access.canManage('panel', panel.id, 'monitor.server.configure')}/>
-            </Descriptions.Item>
           </Descriptions>
           <Space wrap>
             {panelAction(panel)}
@@ -349,9 +393,10 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
           {panel.has_api_key && access.canManage('panel', panel.id, 'baota.panel.login') &&
             <a href={panel.url} target="_blank" rel="noopener noreferrer">手动登录</a>}
         </Card>)}
-        {canLink && details.host && <Button disabled={loading || !!attachPanelReason} title={attachPanelReason || undefined}
+        {canLink && details.host && !details.panels.length && !panelMonitor.loadError &&
+          <Button disabled={loading || !!attachPanelReason} title={attachPanelReason || undefined}
           onClick={() => setAttachment({kind: 'host', record: details.host, groupPath: hostGroupPath})}>添加并关联宝塔</Button>}
-        {canLink && !details.host && !!details.panels.length &&
+        {canLink && !details.host && !!details.panels.length && !panelMonitor.loadError &&
           <Button disabled={loading || !!attachHostReason} title={attachHostReason || undefined}
             onClick={() => setAttachment({kind: 'panel', record: details.panels[0], groupPath: panelGroupPath})}>添加并关联 SSH</Button>}
       </Space>}

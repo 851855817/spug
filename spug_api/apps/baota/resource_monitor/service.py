@@ -134,6 +134,8 @@ def _invalidate(preference):
 
 
 def settings(user, data):
+    if data.get('server') is True:
+        return server_settings(user, data)
     resources.require(user, 'monitor.server.configure')
     kind = _kind(data.get('kind'))
     if type(data.get('enabled')) is not bool:
@@ -145,14 +147,56 @@ def settings(user, data):
         preference = Preference.objects.select_for_update().get(pk=preference.pk)
         resources.require(user, 'monitor.server.configure')
         _source(Access(user), kind, source.pk, edit=True)
-        if preference.enabled != data['enabled']:
-            preference.enabled = data['enabled']
-            preference.revision = uuid.uuid4().hex
-            preference.save(update_fields=['enabled', 'revision'])
-            _invalidate(preference)
+        _set_enabled(preference, data['enabled'])
     accessible_hosts = ({preference.linked_host_id} if preference.linked_host_id and
                          access.can_host(preference.linked_host_id) else set())
     return _source_meta(access, kind, source, preference, accessible_hosts)
+
+
+def _set_enabled(preference, enabled):
+    if preference.enabled != enabled:
+        preference.enabled = enabled
+        preference.revision = uuid.uuid4().hex
+        preference.save(update_fields=['enabled', 'revision'])
+        _invalidate(preference)
+
+
+def server_settings(user, data):
+    enabled = data.get('enabled')
+    expected = data.get('sources')
+    if type(enabled) is not bool or not isinstance(expected, list) or any(not isinstance(key, str) for key in expected):
+        raise ValueError('服务器监控设置无效')
+    kind = _kind(data.get('kind'))
+    resources.require(user, 'monitor.server.configure')
+    with resources.quota_transaction():
+        access = Access(resources.require(user, 'monitor.server.configure'))
+        anchor = _source(access, kind, data.get('id'), edit=True)
+        host_id = anchor.pk if kind == 'host' else Preference.objects.filter(
+            panel=anchor).values_list('linked_host_id', flat=True).first()
+        sources = [(kind, anchor)]
+        if host_id and access.can_host(host_id):
+            host = anchor if kind == 'host' else _source(access, 'host', host_id)
+            sources = [('host', host)]
+            if access.has('baota.panel.view'):
+                panel_ids = Preference.objects.filter(linked_host_id=host_id).values_list('panel_id', flat=True)
+                sources.extend(('panel', panel) for panel in resources.scope(access.user, 'panel')
+                               .filter(pk__in=panel_ids).select_related('group').order_by('pk'))
+        else:
+            host_id = None
+
+        actual = {'%s:%s' % (source_kind, source.pk) for source_kind, source in sources}
+        if actual != set(expected) or len(expected) != len(actual):
+            raise ValueError('服务器接入已变化，请刷新列表后重试')
+        for source_kind, source in sources:
+            resources.require_resources(access.user, source_kind, [source.pk], manage=True)
+        results = []
+        visible_host_ids = {host_id} if host_id else set()
+        for source_kind, source in sources:
+            preference, _ = Preference.objects.get_or_create(**{source_kind: source})
+            preference = Preference.objects.select_for_update().get(pk=preference.pk)
+            _set_enabled(preference, enabled)
+            results.append(_source_meta(access, source_kind, source, preference, visible_host_ids))
+    return {'sources': results}
 
 
 def link(user, data):

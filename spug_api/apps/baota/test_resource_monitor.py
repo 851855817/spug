@@ -210,6 +210,45 @@ class ResourceMonitorTests(TransactionTestCase):
         self.request('post', '/baota/monitor/sample/', {'key': 'panel:' + str(panel.pk), 'interval': 30}, success=False)
         self.request('get', '/baota/monitor/sources/', {'kind': 'panel'}, success=False)
 
+    def test_server_switch_updates_both_connections_and_keeps_one_card(self):
+        host, panel = self.host(), self.configured_panel()
+        self.request('post', '/baota/monitor/link/', {'panel_id': panel.pk, 'host_id': host.pk})
+        api, ssh = self.collectors()
+        route = '/baota/monitor/settings/'
+        payload = {'kind': 'host', 'id': host.pk, 'server': True,
+                   'sources': ['host:%s' % host.pk, 'panel:%s' % panel.pk]}
+        enabled = self.request('post', route, dict(payload, enabled=True))['sources']
+        self.assertEqual([(row['kind'], row['enabled']) for row in enabled], [('host', True), ('panel', True)])
+        self.assertEqual(len(self.cards()), 1)
+        self.request('post', route, dict(payload, enabled=False))
+        self.assertEqual(self.cards(), [])
+        api.assert_not_called()
+        ssh.assert_not_called()
+
+    def test_server_switch_rejects_stale_topology_and_read_only_source_without_writes(self):
+        group = Group.objects.create(name='Group')
+        host, panel = self.host(group=group), self.configured_panel()
+        self.request('post', '/baota/monitor/link/', {'panel_id': panel.pk, 'host_id': host.pk})
+        route = '/baota/monitor/settings/'
+        payload = {'kind': 'host', 'id': host.pk, 'server': True, 'enabled': True,
+                   'sources': ['host:%s' % host.pk]}
+        self.request('post', route, payload, success=False)
+        user = self.user('mixed-monitor', ('host.host.view', 'baota.panel.view', 'monitor.server.configure'),
+                         groups=(group.pk,), panels=(panel.pk,))
+        access.assign(self.admin, user, 'panel', [panel.pk], 'read')
+        self.authenticate(user)
+        self.request('post', route, dict(payload, sources=payload['sources'] + ['panel:%s' % panel.pk]), success=False)
+        self.assertFalse(models.ResourceMonitorPreference.objects.filter(enabled=True).exists())
+
+    def test_server_switch_works_for_each_standalone_connection(self):
+        host, panel = self.host(), self.configured_panel()
+        for kind, entry in [('host', host), ('panel', panel)]:
+            with self.subTest(kind=kind):
+                result = self.request('post', '/baota/monitor/settings/', {
+                    'kind': kind, 'id': entry.pk, 'server': True, 'enabled': True,
+                    'sources': ['%s:%s' % (kind, entry.pk)]})
+                self.assertEqual([(row['kind'], row['enabled']) for row in result['sources']], [(kind, True)])
+
     def test_explicit_link_merges_only_enabled_sources(self):
         host, panel = self.host(), self.configured_panel(url='https://192.0.2.10:8888/entry', auto_link=False)
         self.enable(host, 'host')

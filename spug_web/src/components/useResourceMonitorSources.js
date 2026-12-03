@@ -52,5 +52,11 @@ export default function useResourceMonitorSources(kind, revision, enabled = true
     }
   }, [kind, enabled]);
 
-  return {sources, saving, errors, loadError, ready, save, enabled};
+  const applySources = useCallback(updates => {
+    if (!enabled || !mounted.current || !updates.length) return;
+    readVersion.current++;
+    setSources(state => ({...state, ...Object.fromEntries(updates.map(source => [source.id, source]))}));
+  }, [enabled]);
+
+  return {sources, saving, errors, loadError, ready, save, applySources, enabled};
 }
