@@ -1,8 +1,8 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {observer} from 'mobx-react';
 import {Redirect, useHistory, useLocation} from 'react-router-dom';
-import {Alert, Avatar, Button, Card, Descriptions, Drawer, Dropdown, Input, Modal, Select, Space, Switch, Tag, Tooltip, Tree, message} from 'antd';
-import {DownOutlined, ExportOutlined, FolderOutlined, PlusOutlined, ReloadOutlined, SyncOutlined} from '@ant-design/icons';
+import {Alert, Avatar, Button, Card, Descriptions, Drawer, Input, Modal, Select, Space, Switch, Tag, Tooltip, message} from 'antd';
+import {ExportOutlined, PlusOutlined, ReloadOutlined, SyncOutlined} from '@ant-design/icons';
 import {Breadcrumb} from 'components';
 import GroupListSplit from 'components/GroupListSplit';
 import Table from 'components/ResizableTable';
@@ -21,6 +21,7 @@ import usePanelLogin from '../baota/usePanelLogin';
 import LinkSettings from '../server-monitor/LinkSettings';
 import {buildServers, filterServers, serverAddresses, serverGroupTree} from './inventory';
 import NewServer from './NewServer';
+import GroupManager from './GroupManager';
 import {canCreateGroup, serverGroupPath} from './serverGroups';
 import styles from './index.module.less';
 
@@ -77,22 +78,6 @@ function AddressList({row}) {
       {label && <Tag title={title} className={styles.addressLabel} color={color}>{label}</Tag>}
       <span>{address}</span>
     </div>)) : '—';
-}
-
-function ServerGroupList({tree, selected, total, onSelect, tools, onTool}) {
-  return <Card className={styles.groups} title="分组列表"
-    extra={tools.length > 0 && <Dropdown menu={{items: tools, onClick: ({key}) => onTool(key)}} trigger={['click']}>
-      <Button type="link" size="small">管理分组 <DownOutlined/></Button>
-    </Dropdown>}>
-    <Tree.DirectoryTree aria-label="服务器分组" showIcon={false} blockNode
-      treeData={[{key: 'all', title: '全部服务器', count: total}, ...tree]}
-      selectedKeys={[selected || 'all']} onSelect={([key]) => {if (key) onSelect(key === 'all' ? undefined : key);}}
-      titleRender={node => <span className={styles.groupItem}>
-        <FolderOutlined/>
-        <span className={styles.groupName} title={node.title}>{node.title}</span>
-        <span className={styles.groupCount}>{node.count}</span>
-      </span>}/>
-  </Card>;
 }
 
 function ServerMonitorControl({row, access, unavailable, onMissingPanelAPI, compact}) {
@@ -413,10 +398,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     return <a href={panel.url} target="_blank" rel="noopener noreferrer">宝塔登录页</a>;
   }
 
-  const operations = [
-    ...(canHosts ? [{key: 'host', label: 'SSH 分组与导入'}] : []),
-    ...(canPanels ? [{key: 'panel', label: '宝塔分组与接入列表'}] : []),
-  ];
   const columns = [
     {title: '服务器名称', key: 'name', width: 180, sorter: (a, b) => a.name.localeCompare(b.name), showSorterTooltip: false,
       render: (_, row) => <Button type="link" size="small" onClick={() => setDetailsKey(row.key)}>{row.name}</Button>},
@@ -467,8 +448,9 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   return <div style={{flex: '1 0 auto', minWidth: 0}}>
     <Breadcrumb><Breadcrumb.Item>首页</Breadcrumb.Item><Breadcrumb.Item>服务器管理</Breadcrumb.Item></Breadcrumb>
     <GroupListSplit preference="servers" defaultWidth={276}
-      sidebar={<ServerGroupList tree={tree} selected={selectedGroup && group} onSelect={selectGroup}
-        total={allRows.length} tools={operations} onTool={key => history.push(key === 'host' ? '/host/tools' : '/baota/tools')}/>}>
+      sidebar={<GroupManager tree={tree} groups={groups} selected={selectedGroup && group} onSelect={selectGroup}
+        total={allRows.length} access={access} canHosts={canHosts} canPanels={canPanels} unavailable={loading || !!failures.length}
+        onSaved={async value => {await refresh(); selectGroup(value);}}/>}>
     <Card>
       <div className={styles.toolbar}>
         <Input className={styles.search} allowClear aria-label="搜索服务器" placeholder="输入名称/IP检索" value={word}

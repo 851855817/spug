@@ -23,9 +23,10 @@ export function serverGroupTree(hostGroups, panelGroups, rows) {
     for (const group of nodes) {
       const name = group.title ?? group.name;
       const id = kind + ':' + (group.value ?? group.key);
-      if (!siblings.has(name)) siblings.set(name, {name, ids: [], children: new Map()});
+      if (!siblings.has(name)) siblings.set(name, {name, ids: [], branches: [], children: new Map()});
       const node = siblings.get(name);
       node.ids.push(id);
+      node.branches.push({kind, id: group.value ?? group.key, canManage: group.can_manage === true});
       add(group.children || [], kind, node.children);
     }
   }
@@ -51,7 +52,7 @@ export function serverGroupTree(hostGroups, panelGroups, rows) {
         groups.get(child.key).ids.forEach(id => ids.add(id));
       }
       ids.forEach(id => members.get(id)?.forEach(row => records.add(row)));
-      groups.set(key, {ids, preferredGroup: node.ids[0]});
+      groups.set(key, {ids, preferredGroup: node.ids[0], branches: node.branches, path});
       return {key, title: node.name, count: records.size, children};
     });
   }
