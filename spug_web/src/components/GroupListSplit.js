@@ -16,7 +16,7 @@ function readWidth(key) {
   }
 }
 
-export default function GroupListSplit({preference, sidebar, children, className}) {
+export default function GroupListSplit({preference, sidebar, children, className, defaultWidth}) {
   const storageKey = 'spug:group-list-width:v1:' + preference;
   const container = useRef(null);
   const cancelDrag = useRef(null);
@@ -26,7 +26,7 @@ export default function GroupListSplit({preference, sidebar, children, className
   const stacked = containerWidth < MIN_SPLIT;
   const limit = Math.min(MAX_SIDEBAR, containerWidth - MIN_TABLE - GUTTER);
   const clamp = width => Math.max(MIN_SIDEBAR, Math.min(limit, Math.round(width)));
-  const width = clamp(dragWidth ?? savedWidth ?? containerWidth / 4);
+  const width = clamp(dragWidth ?? savedWidth ?? defaultWidth ?? containerWidth / 4);
 
   useEffect(() => {
     const element = container.current;

@@ -1,0 +1,51 @@
+.groups {
+  height: 100%;
+}
+
+.groupItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.groupName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupCount {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.search {
+  width: 250px;
+  max-width: 100%;
+}
+
+.address {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+
+.addressLabel {
+  margin-inline-end: 0;
+}
+
+.muted {
+  color: var(--kops-muted);
+}

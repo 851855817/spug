@@ -1,4 +1,4 @@
-import {buildServers, filterServers} from './inventory';
+import {buildServers, filterServers, serverAddresses, serverGroupTree} from './inventory';
 
 const hosts = [
   {id: 1, name: '生产', hostname: '192.0.2.1', group_ids: [1]},
@@ -32,4 +32,25 @@ test('an old link for a panel can locate the merged server after association', (
   const rows = buildServers(hosts, panels, associations);
   expect(filterServers(rows, {targetKey: 'panel:12'}).map(row => row.key)).toEqual(['host:1']);
   expect(filterServers(rows, {groupKeys: new Set(['host:2'])}).map(row => row.key)).toEqual(['host:2']);
+});
+
+test('same-path groups count merged servers once and preserve the complete filter', () => {
+  const child = (key, name) => ({key, title: name, children: []});
+  const ssh = [{...child(1, '客户'), children: [child(2, '测试')]}];
+  const baota = [{...child(1, '客户'), children: [child(2, '测试')]}];
+  const rows = buildServers(hosts, panels, associations);
+  const {tree, groups} = serverGroupTree(ssh, baota, rows);
+  expect(tree).toHaveLength(1);
+  expect(tree[0].count).toBe(3);
+  expect(tree[0].children[0].count).toBe(3);
+  expect([...groups.get(tree[0].key).ids]).toEqual(['host:1', 'panel:1', 'host:2', 'panel:2']);
+  expect(filterServers(rows, {groupKeys: groups.get(tree[0].children[0].key).ids}).map(row => row.key))
+    .toEqual(['host:1', 'host:2', 'panel:11']);
+});
+
+test('address labels rely on saved public and private metadata and do not repeat endpoints', () => {
+  expect(serverAddresses({host: {hostname: '192.0.2.1', public_ip_address: ['192.0.2.1'],
+    private_ip_address: ['10.0.0.1']}, panels})).toEqual({
+    publicIPs: ['192.0.2.1'], privateIPs: ['10.0.0.1'], endpoints: ['192.0.2.2', '192.0.2.3'],
+  });
 });
