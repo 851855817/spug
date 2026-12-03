@@ -20,6 +20,7 @@ import usePanelLogin from '../baota/usePanelLogin';
 import LinkSettings from '../server-monitor/LinkSettings';
 import {buildServers, filterServers} from './inventory';
 import NewServer from './NewServer';
+import {canCreateGroup} from './serverGroups';
 
 const types = [
   {value: '', label: '全部接入方式'}, {value: 'host', label: '仅 SSH'},
@@ -156,7 +157,9 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const canAddPanel = canPanels && access.has('baota.panel.add');
   const quotaReason = access.canAdd ? '' : '服务器额度不足，请联系管理员';
   const hostReason = !canAddHost ? '需要新增 SSH 主机权限'
-    : quotaReason || (!defaultHostGroup ? '需要可管理的 SSH 分组' : '');
+    : quotaReason || (failures.includes('SSH') ? 'SSH 分组读取失败，请先刷新' : '');
+  const standaloneHostReason = hostReason || (!defaultHostGroup ? '需要可管理的 SSH 分组' : '');
+  const newHostReason = canCreateGroup(access, 'host') ? hostReason : standaloneHostReason;
   const panelGroupAvailable = panelGroups.some(item => access.is_supper || item.can_manage);
   const panelReason = !canAddPanel ? '需要新增宝塔面板权限'
     : quotaReason || (failures.includes('宝塔') ? '宝塔分组读取失败，请先刷新' : '') ||
@@ -355,14 +358,13 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
         {canLink && details.host && <Button disabled={!!panelReason} title={panelReason || undefined}
           onClick={() => createPanel(details.host)}>添加并关联宝塔</Button>}
         {canLink && !details.host && !!details.panels.length &&
-          <Button disabled={!!hostReason} title={hostReason || undefined}
+          <Button disabled={!!standaloneHostReason} title={standaloneHostReason || undefined}
             onClick={() => createHost({panel: details.panels[0]})}>添加并关联 SSH</Button>}
       </Space>}
     </Drawer>
     {canHosts && hostStore.detailVisible && hosts.some(host => host.id === hostStore.record.id) && <HostDetail/>}
-    {newServer && <NewServer hostGroup={group?.startsWith('host:') && canManageGroup(hostGroups, Number(group.slice(5)), access)
-      ? Number(group.slice(5)) : defaultHostGroup}
-      panelGroups={panelGroups} panelGroup={newPanelGroup} hostReason={hostReason} panelReason={panelReason}
+    {newServer && <NewServer hostGroups={hostGroups} panelGroups={panelGroups} preferredGroup={group} access={access}
+      hostReason={newHostReason} panelReason={panelReason}
       canLink={canLink} onCancel={() => setNewServer(false)} onRefresh={refresh}
       onSaved={() => {setNewServer(false); refresh();}}/>}
     {canHosts && hostStore.formVisible && <HostForm onSaved={saveHost} onCancel={() => setContinueWith(null)}/>}

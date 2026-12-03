@@ -56,8 +56,8 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
     const policy = latestAccess.current;
     reason = saveBlockReason(policy);
     if (reason) {message.error(reason); return null;}
-    if ((!record.id && !values.group_id) || !canAssignGroups(groupTree,
-      values.group_id ? [values.group_id] : [], policy, record.id ? [record.group_id] : [], {kind: 'panel', id: record.id})) {
+    if (!controller && ((!record.id && !values.group_id) || !canAssignGroups(groupTree,
+      values.group_id ? [values.group_id] : [], policy, record.id ? [record.group_id] : [], {kind: 'panel', id: record.id}))) {
       message.error('仅资源归属账号或管理员可选择可管理的分组；原分组可保留');
       return null;
     }
@@ -233,11 +233,11 @@ export default function PanelForm({record, groups, selectedGroup, onCancel, onSa
         {!controller && <Form.Item name="name" label="面板名称" rules={[{required: true, whitespace: true, message: '请输入面板名称'}]}>
           <Input maxLength={100} placeholder="例如：客户 A · 生产服务器" autoFocus/>
         </Form.Item>}
-        <Form.Item name="group_id" hidden={!!record.id && !record.group_id} label="所属分组" rules={[{required: !record.id, message: '请选择分组'}]}
+        {!controller && <Form.Item name="group_id" hidden={!!record.id && !record.group_id} label="所属分组" rules={[{required: !record.id, message: '请选择分组'}]}
                    extra={!canChangeGroups ? '管理员分配的资源保留原分组；改组需由资源归属账号或管理员操作。' : undefined}>
           <TreeSelect disabled={!canChangeGroups} treeData={manageableGroupTree(groupTree, access)} treeDefaultExpandAll placeholder="请选择分组"/>
-        </Form.Item>
-        {needsGroup && onGroupCreated && access.has('baota.group.manage') && <Form.Item label="新建宝塔分组" htmlFor="new_panel_group_name">
+        </Form.Item>}
+        {!controller && needsGroup && onGroupCreated && access.has('baota.group.manage') && <Form.Item label="新建宝塔分组" htmlFor="new_panel_group_name">
           <Space wrap>
             <Input id="new_panel_group_name" placeholder="输入分组名称" maxLength={50}
               value={groupName} onChange={event => setGroupName(event.target.value)}/>

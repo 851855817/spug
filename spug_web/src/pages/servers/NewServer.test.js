@@ -6,7 +6,7 @@ import NewServer from './NewServer';
 
 const mockHost = {prepare: jest.fn(), persist: jest.fn()};
 const mockPanel = {prepare: jest.fn(), persist: jest.fn()};
-jest.mock('libs', () => ({http: {post: jest.fn()}}));
+jest.mock('libs', () => ({http: {get: jest.fn(), post: jest.fn()}}));
 jest.mock('../host/Form', () => ({controller}) => {
   require('react').useImperativeHandle(controller, () => mockHost);
   return <div>SSH 配置</div>;
@@ -18,6 +18,9 @@ jest.mock('../baota/PanelForm', () => ({controller}) => {
 
 let node;
 const done = jest.fn();
+const hostGroups = [{key: 8, title: '生产', children: []}];
+const panelGroups = [{id: 19, name: '生产', parent_id: null}];
+const access = {is_supper: true, has: () => true};
 beforeAll(() => {
   window.matchMedia = window.matchMedia || (() => ({matches: false, addListener() {}, removeListener() {}}));
 });
@@ -37,7 +40,7 @@ afterEach(() => {
 });
 const render = async (props = {}) => {
   await act(async () => {
-    ReactDOM.render(<NewServer panelGroups={[]} hostReason="" panelReason="" canLink
+    ReactDOM.render(<NewServer hostGroups={hostGroups} panelGroups={panelGroups} access={access} hostReason="" panelReason="" canLink
       onSaved={done} onCancel={jest.fn()} onRefresh={jest.fn()} {...props}/>, node);
   });
   act(() => Simulate.change(document.getElementById('server-base_name'), {target: {value: 'server'}}));
@@ -53,6 +56,7 @@ test('an optional panel-only configuration never validates or writes SSH', async
   await save();
   expect(mockPanel.prepare).toHaveBeenCalledWith('server');
   expect(mockPanel.persist).toHaveBeenCalledTimes(1);
+  expect(mockPanel.persist.mock.calls[0][0].group_id).toBe(19);
   expect(mockHost.prepare).not.toHaveBeenCalled();
   expect(mockHost.persist).not.toHaveBeenCalled();
   expect(http.post).not.toHaveBeenCalled();
@@ -73,11 +77,27 @@ test('retrying the remaining section does not recreate the successful SSH record
   check('配置 SSH'); check('配置宝塔面板');
   await save();
   expect(mockHost.persist).toHaveBeenCalledTimes(1);
+  expect(mockHost.persist.mock.calls[0][0].group_ids).toEqual([8]);
+  expect(mockPanel.persist.mock.calls[0][0].group_id).toBe(19);
   expect(done).not.toHaveBeenCalled();
   await save();
   expect(mockHost.persist).toHaveBeenCalledTimes(1);
   expect(http.post).toHaveBeenCalledWith('/api/baota/monitor/link/', {panel_id: 2, host_id: 1},
     expect.objectContaining({deferResourceRefresh: true}));
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+test('a shared group missing on the panel side is created only after both connections validate', async () => {
+  mockPanel.prepare.mockRejectedValueOnce({errorFields: []});
+  http.get.mockResolvedValueOnce([]).mockResolvedValueOnce(panelGroups);
+  await render({panelGroups: []});
+  check('配置 SSH'); check('配置宝塔面板');
+  await save();
+  expect(http.post).not.toHaveBeenCalled();
+  await save();
+  expect(http.post).toHaveBeenNthCalledWith(1, '/api/baota/group/', {name: '生产', parent_id: null}, expect.any(Object));
+  expect(mockHost.persist.mock.calls[0][0].group_ids).toEqual([8]);
+  expect(mockPanel.persist.mock.calls[0][0].group_id).toBe(19);
   expect(done).toHaveBeenCalledTimes(1);
 });
 test('a lost save response blocks blind retry', async () => {

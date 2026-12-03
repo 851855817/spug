@@ -42,7 +42,7 @@ export default observer(function ({onSaved, onCancel, controller, newRecord, dis
     const policy = latestAccess.current;
     const reason = saveBlockReason(policy, formData.id);
     if (reason) {message.error(reason); return false;}
-    if (!canAssignGroups(store.treeData, formData.group_ids || [], policy, info.id ? info.group_ids || [] : [],
+    if (!controller && !canAssignGroups(store.treeData, formData.group_ids || [], policy, info.id ? info.group_ids || [] : [],
       {kind: 'host', id: formData.id})) {
       message.error(t('仅资源归属账号或管理员可选择可管理的分组；原分组可保留'));
       return false;
@@ -130,7 +130,7 @@ export default observer(function ({onSaved, onCancel, controller, newRecord, dis
         layout={controller ? 'vertical' : 'horizontal'} disabled={disabled}
         labelCol={controller ? undefined : {span: 5}} wrapperCol={controller ? undefined : {span: 17}}
         initialValues={{...info, port: info.port || 22}}>
-        <Form.Item required name="group_ids" label={t('主机分组')}
+        {!controller && <Form.Item required name="group_ids" label={t('主机分组')}
                    rules={info.id ? [] : [{required: true, message: t('请选择分组')}]}
                    extra={!canChangeGroups ? t('管理员分配的资源保留原分组；改组需由资源归属账号或管理员操作。') : undefined}>
           <TreeSelect
@@ -140,7 +140,7 @@ export default observer(function ({onSaved, onCancel, controller, newRecord, dis
             treeData={manageableGroupTree(store.treeData, access)}
             showCheckedStrategy={TreeSelect.SHOW_CHILD}
             placeholder={t('请选择分组')}/>
-        </Form.Item>
+        </Form.Item>}
         {!controller && <Form.Item name="name" label={t('主机名称')} rules={[{required: true, whitespace: true}]}>
           <Input placeholder={t('请输入主机名称')}/>
         </Form.Item>}

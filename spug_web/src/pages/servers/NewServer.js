@@ -1,12 +1,14 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Checkbox, Form, Input, Modal, Tag, message} from 'antd';
+import {Alert, Checkbox, Form, Input, Modal, Select, Tag, message} from 'antd';
 import {http} from 'libs';
 import HostForm from '../host/Form';
 import PanelForm from '../baota/PanelForm';
+import {buildGroupTree} from '../baota/helpers';
+import {canCreateGroup, GroupSelectionError, NEW_GROUP, resolveServerGroup, serverGroupOptions} from './serverGroups';
 import styles from './NewServer.module.less';
 
-const emptyPanel = {};
-const labels = {host: 'SSH', panel: '宝塔面板', link: '同机关联'};
+const newRecord = {};
+const labels = {host: 'SSH', panel: '宝塔面板', link: '同机关联', group: '服务器分组'};
 const writeOptions = {deferResourceRefresh: true, classifyWriteErrors: true};
 
 function ConnectionSection({kind, selected, reason, saved, locked, onChange, children}) {
@@ -20,20 +22,39 @@ function ConnectionSection({kind, selected, reason, saved, locked, onChange, chi
   </section>;
 }
 
-export default function NewServer({hostGroup, panelGroups, panelGroup, hostReason, panelReason,
+export default function NewServer({hostGroups, panelGroups, preferredGroup, access, hostReason, panelReason,
   canLink, onCancel, onSaved, onRefresh}) {
   const [form] = Form.useForm();
   const host = useRef(null);
   const panel = useRef(null);
   const inFlight = useRef(false);
   const mounted = useRef(false);
+  const groupWriteStarted = useRef(false);
   const [selected, setSelected] = useState({host: false, panel: false});
   const [saved, setSaved] = useState({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState('');
   const [uncertain, setUncertain] = useState(false);
+  const [groupChoice, setGroupChoice] = useState();
+  const [groupName, setGroupName] = useState('');
+  const [groupProblem, setGroupProblem] = useState('');
+  const [savedGroup, setSavedGroup] = useState(null);
   const started = !!(saved.host || saved.panel);
   const both = selected.host && selected.panel;
+  const selectedKinds = ['host', 'panel'].filter(kind => selected[kind]);
+  const availableKinds = selectedKinds.length ? selectedKinds :
+    ['host', 'panel'].filter(kind => !(kind === 'host' ? hostReason : panelReason));
+  const groups = serverGroupOptions({host: hostGroups, panel: buildGroupTree(panelGroups)}, selected, access);
+  const defaultGroup = groups.find(option => availableKinds.some(kind => preferredGroup === kind + ':' + option.ids[kind])) ||
+    groups.find(option => selectedKinds.length && availableKinds.every(kind => option.ids[kind])) ||
+    groups.find(option => availableKinds.some(kind => option.ids[kind]));
+  const value = groupChoice ?? defaultGroup?.value;
+  const existingGroup = savedGroup || groups.find(option => option.value === value);
+  const canMakeNew = availableKinds.length > 0 && availableKinds.every(kind => canCreateGroup(access, kind));
+  const newGroup = value === NEW_GROUP;
+  const visibleGroups = started && savedGroup && !newGroup ? [savedGroup] : groups;
+  const groupOptions = visibleGroups.map(({label, value}) => ({label, value}));
+  if (canMakeNew || (started && newGroup)) groupOptions.push({value: NEW_GROUP, label: '新建分组'});
 
   useEffect(() => {
     mounted.current = true;
@@ -43,6 +64,7 @@ export default function NewServer({hostGroup, panelGroups, panelGroup, hostReaso
   function select(kind, enabled) {
     setSelected(current => ({...current, [kind]: enabled}));
     setProblem('');
+    setGroupProblem('');
   }
 
   async function submit() {
@@ -56,6 +78,11 @@ export default function NewServer({hostGroup, panelGroups, panelGroup, hostReaso
     const records = {...saved};
     try {
       const {name} = await form.validateFields();
+      const path = newGroup ? [groupName.trim()] : existingGroup?.path;
+      if (!path?.[0] || (newGroup && !canMakeNew)) {
+        setGroupProblem(newGroup && canMakeNew ? '请输入分组名称。' : '请选择一个可用的服务器分组。');
+        return;
+      }
       const validate = [];
       if (selected.host && !records.host) validate.push(['host', host.current]);
       if (selected.panel && !records.panel) validate.push(['panel', panel.current]);
@@ -65,10 +92,23 @@ export default function NewServer({hostGroup, panelGroups, panelGroup, hostReaso
         setProblem('请检查所选接入方式的配置后再保存。');
         return;
       }
+      const groupIds = {...existingGroup?.ids};
+      for (const [kind] of validate) {
+        if (groupIds[kind]) continue;
+        stage = 'group';
+        groupIds[kind] = await resolveServerGroup(http, kind, path, access, writeOptions,
+          () => {
+            if (!mounted.current) return false;
+            groupWriteStarted.current = true;
+            return true;
+          });
+        if (!mounted.current) return;
+      }
 
       for (const [index, [kind, connection]] of validate.entries()) {
         stage = kind;
-        const created = await connection.persist(prepared[index].value, writeOptions);
+        const group = kind === 'host' ? {group_ids: [groupIds.host]} : {group_id: groupIds.panel};
+        const created = await connection.persist({...prepared[index].value, ...group}, writeOptions);
         if (!mounted.current) return;
         if (created === false) {
           setProblem(labels[kind] + '未保存，请检查连接配置。');
@@ -76,6 +116,7 @@ export default function NewServer({hostGroup, panelGroups, panelGroup, hostReaso
         }
         if (!created?.id) throw new Error('Missing record identifier');
         records[kind] = created.id;
+        setSavedGroup({path, ids: groupIds, value, label: existingGroup?.label || groupName.trim()});
         setSaved({...records});
       }
       if (both) {
@@ -88,6 +129,11 @@ export default function NewServer({hostGroup, panelGroups, panelGroup, hostReaso
       window.dispatchEvent(new Event('resource-access-changed'));
     } catch (error) {
       if (stage && mounted.current) {
+        if (stage === 'group') {
+          setGroupProblem(error instanceof GroupSelectionError ? error.message :
+            typeof error === 'string' ? error : '分组未能确认，请重试。');
+          return;
+        }
         const unknown = stage !== 'link' && typeof error !== 'string';
         setUncertain(unknown);
         setProblem(unknown ? labels[stage] + '保存结果未确认。请关闭窗口后刷新列表核对，避免重复创建。'
@@ -103,7 +149,7 @@ export default function NewServer({hostGroup, panelGroups, panelGroup, hostReaso
   function close() {
     if (inFlight.current) return;
     onCancel();
-    if (started || uncertain) {
+    if (started || uncertain || groupWriteStarted.current) {
       onRefresh();
       window.dispatchEvent(new Event('resource-access-changed'));
     }
@@ -115,21 +161,33 @@ export default function NewServer({hostGroup, panelGroups, panelGroup, hostReaso
     closable={!saving} keyboard={!saving} cancelButtonProps={{disabled: saving}}
     okButtonProps={{disabled: uncertain || (!selected.host && !selected.panel) || (selected.host && !saved.host && !!hostReason) ||
       (selected.panel && !saved.panel && !!panelReason) || (both && !canLink)}}>
-    <Form form={form} name="server-base" layout="vertical" disabled={saving || started}>
+    <Form className={styles.base} form={form} name="server-base" layout="vertical" disabled={saving || started}>
       <Form.Item name="name" label="服务器名称" rules={[{required: true, whitespace: true, message: '请输入服务器名称'}]}>
         <Input autoFocus maxLength={100} placeholder="例如：生产服务器"/>
       </Form.Item>
+      <Form.Item label="所属分组" htmlFor="new-server-group" required
+        validateStatus={groupProblem ? 'error' : undefined} help={groupProblem || undefined}>
+        <Select id="new-server-group" aria-label="所属分组" placeholder="请选择服务器分组" showSearch optionFilterProp="label"
+          value={newGroup || existingGroup ? value : undefined}
+          options={groupOptions}
+          onChange={choice => {setGroupChoice(choice); setGroupProblem('');}}/>
+      </Form.Item>
+      {newGroup && <Form.Item label="分组名称" htmlFor="new-server-group-name" required>
+        <Input id="new-server-group-name" placeholder="请输入分组名称" value={groupName} maxLength={50}
+          onChange={event => {setGroupName(event.target.value); setGroupProblem('');}}/>
+      </Form.Item>}
+      {existingGroup && !started && selectedKinds.some(kind => !existingGroup.ids[kind]) &&
+        <p className={styles.groupHint}>保存时会补建缺少的同路径分组。</p>}
     </Form>
     <p className={styles.hint}>选择需要的连接方式，可仅填一项，也可同时配置。</p>
     <div className={styles.connections}>
       <ConnectionSection kind="host" selected={selected.host} reason={saved.host ? '' : hostReason}
         locked={saving || started} saved={saved.host} onChange={select}>
-        <HostForm controller={host} newRecord={{group_ids: hostGroup ? [Number(hostGroup)] : []}} disabled={saving}/>
+        <HostForm controller={host} newRecord={newRecord} disabled={saving}/>
       </ConnectionSection>
       <ConnectionSection kind="panel" selected={selected.panel} reason={saved.panel ? '' : panelReason}
         locked={saving || started} saved={saved.panel} onChange={select}>
-        <PanelForm controller={panel} record={emptyPanel} groups={panelGroups} selectedGroup={panelGroup}
-          disabled={saving} onGroupCreated={onRefresh}/>
+        <PanelForm controller={panel} record={newRecord} groups={panelGroups} disabled={saving}/>
       </ConnectionSection>
     </div>
     {both && <Alert className={styles.feedback} showIcon type={canLink ? 'info' : 'warning'}
