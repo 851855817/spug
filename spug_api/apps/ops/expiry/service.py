@@ -75,6 +75,21 @@ def options(user):
             'schedule': '09:00', 'check': check_status()}
 
 
+def detail(user, key):
+    access.require_source(require_admin(user), key)
+    actor, permissions = access.permissions(user)
+    row = assets.inventory(actor, key=key).get(key)
+    if row is None:
+        raise ValueError('服务器或关联记录已变化，请刷新后重试')
+    can_edit = actor.is_supper
+    if not can_edit and 'ops.expiry.edit' in permissions:
+        canonical = assets.inventory(key=key).get(key)
+        can_edit = bool(canonical and canonical['sources'] == row['sources'] and all(
+            source['id'] in access.allowed_ids(actor, source['kind'], manage=True) for source in row['sources']
+        ))
+    return {'asset': row, 'can_edit': can_edit}
+
+
 def listing(user, params):
     require_admin(user)
     strict(params, ('page', 'page_size', 'q', 'source', 'group', 'owner_id', 'state', 'followup'))

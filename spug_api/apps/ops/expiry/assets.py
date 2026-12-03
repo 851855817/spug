@@ -4,6 +4,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from django.db.models import Q
+
 from apps.account.models import User
 from apps.account import access
 from apps.host.models import Host, HostExtend, Group
@@ -62,17 +64,29 @@ def metadata_values(metadata):
             'note': metadata.note if metadata else ''}
 
 
-def inventory(user=None):
-    """Read all assets, including unverified hosts and unconfigured/disabled panels."""
+def inventory(user=None, key=None):
+    """Read local assets, optionally limiting the inventory to one server."""
     host_qs = Host.objects.all() if user is None else access.scope(user, 'host')
     panel_qs = Panel.objects.all() if user is None else access.scope(user, 'panel')
+    if key is not None:
+        kind, identifier = parse_key(key)
+        if kind == 'host':
+            host_qs = host_qs.filter(pk=identifier)
+            panel_qs = panel_qs.filter(resource_monitor_preference__linked_host_id=identifier)
+        else:
+            host_qs = host_qs.filter(linked_monitor_panels__panel_id=identifier)
+            panel_qs = panel_qs.filter(pk=identifier)
     hosts = list(host_qs.only('id', 'name', 'hostname').prefetch_related('groups').order_by('pk'))
     panels = list(panel_qs.only('id', 'name', 'url', 'group_id').select_related('group').order_by('pk'))
-    preferences = list(ResourceMonitorPreference.objects.order_by('pk').values(
-        'id', 'host_id', 'panel_id', 'linked_host_id', 'revision'))
     by_host = {h.pk: h for h in hosts}
-    original = dict(HostExtend.objects.values_list('host_id', 'expired_time'))
-    metadata = {m.asset_key: m for m in ExpiryMetadata.objects.all()}
+    preferences_qs = ResourceMonitorPreference.objects.order_by('pk')
+    metadata_qs = ExpiryMetadata.objects.all()
+    if key is not None:
+        preferences_qs = preferences_qs.filter(Q(host_id__in=by_host) | Q(panel_id__in=[panel.pk for panel in panels]))
+        metadata_qs = metadata_qs.filter(asset_key=key)
+    preferences = list(preferences_qs.values('id', 'host_id', 'panel_id', 'linked_host_id', 'revision'))
+    original = dict(HostExtend.objects.filter(host_id__in=by_host).values_list('host_id', 'expired_time'))
+    metadata = {m.asset_key: m for m in metadata_qs}
     owners = {u.pk: u for u in User.objects.filter(pk__in={m.owner_id for m in metadata.values() if m.owner_id})}
     panel_preferences = {p['panel_id']: p for p in preferences if p['panel_id']}
     result = {}
@@ -99,7 +113,9 @@ def inventory(user=None):
         if pref['host_id'] in by_host:
             result['host:%s' % pref['host_id']]['_preferences'].append(pref)
     today = dates.platform_today()
-    visible_groups = None if user is None else {g['key'] for g in group_options(user)}
+    visible_groups = None if user is None else {
+        f'{kind}:{pk}' for kind in ('host', 'panel') for pk in access.group_ids(user, kind)
+    }
     for row in result.values():
         meta = metadata.get(row['key'])
         values = metadata_values(meta)

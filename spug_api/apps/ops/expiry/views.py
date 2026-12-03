@@ -43,6 +43,10 @@ class AssetsView(ExpiryView):
 
 
 class AssetView(ExpiryView):
+    def get(self, request, key):
+        service.strict(request.GET, ())
+        return json_response(service.detail(request.user, key))
+
     def post(self, request, key):
         service.strict(request.GET, ())
         return json_response(service.save(request.user, key, body(request)))

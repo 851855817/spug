@@ -82,6 +82,36 @@ class ExpiryTests(TestCase):
         self.assertEqual(options['check']['status'], 'never')
         self.assertEqual(apps.get_model('ops', 'ExpiryMetadata').objects.count(), 0)
 
+    def test_asset_detail_preserves_list_version_for_standalone_and_linked_records(self):
+        host_key, panel_key = 'host:%s' % self.host.pk, 'panel:%s' % self.panel.pk
+        self.original('2031-02-10 09:00:00')
+        self.save(self.row(panel_key), manual_expiry='2032-01-01', note='已有备注')
+        for key in (host_key, panel_key):
+            detail = self.request('get', 'assets/%s/' % key)
+            self.assertEqual(detail['asset'], self.row(key))
+            self.assertTrue(detail['can_edit'])
+            self.assertNotIn('SECRET', json.dumps(detail))
+        ResourceMonitorPreference.objects.create(panel=self.panel, linked_host=self.host)
+        detail = self.request('get', 'assets/%s/' % host_key)
+        self.assertEqual(detail['asset'], self.row(host_key))
+        self.assertEqual(detail['asset']['expires_on'], '2031-02-10')
+        self.request('get', 'assets/%s/' % panel_key, error=True)
+
+    def test_asset_detail_rejects_unassigned_records_and_blocks_incomplete_link_edits(self):
+        from apps.account.models import ResourceGrant, Role
+
+        actor = self.user('viewer')
+        actor.roles.add(Role.objects.create(name='expiry-editor', page_perms={'ops': {'expiry': ['view', 'edit']}}))
+        host_key, panel_key = 'host:%s' % self.host.pk, 'panel:%s' % self.panel.pk
+        ResourceGrant.objects.create(user=actor, host=self.host, level='manage')
+        self.client.defaults['HTTP_X_TOKEN'] = actor.access_token
+        self.assertTrue(self.request('get', 'assets/%s/' % host_key)['can_edit'])
+        self.request('get', 'assets/%s/' % panel_key, error=True)
+        ResourceMonitorPreference.objects.create(panel=self.panel, linked_host=self.host)
+        detail = self.request('get', 'assets/%s/' % host_key)
+        self.assertFalse(detail['can_edit'])
+        self.assertEqual([source['kind'] for source in detail['asset']['sources']], ['host'])
+
     def test_explicit_links_merge_multiple_panels_even_with_monitoring_disabled(self):
         other = self.make_panel('同机面板')
         for panel in (self.panel, other):

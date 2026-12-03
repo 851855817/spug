@@ -2,13 +2,13 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {observer} from 'mobx-react';
 import {Redirect, useHistory, useLocation} from 'react-router-dom';
 import {Alert, Avatar, Button, Card, Descriptions, Drawer, Input, Modal, Select, Space, Switch, Tag, Tooltip, message} from 'antd';
-import {ExportOutlined, PlusOutlined, ReloadOutlined, SyncOutlined} from '@ant-design/icons';
+import {PlusOutlined, ReloadOutlined, SyncOutlined} from '@ant-design/icons';
 import {Breadcrumb} from 'components';
 import GroupListSplit from 'components/GroupListSplit';
 import Table from 'components/ResizableTable';
 import ResourceMonitorButton from 'components/ResourceMonitorButton';
 import {ResourceMonitorProvider, useResourceMonitorContext} from 'components/ResourceMonitorSwitch';
-import {blobToExcel, http, humanDate} from 'libs';
+import {http} from 'libs';
 import {useResourceAccess} from 'resources/ResourceAccess';
 import {quotaText} from 'resources/access';
 import HostDetail from '../host/Detail';
@@ -22,6 +22,7 @@ import LinkSettings from '../server-monitor/LinkSettings';
 import {buildServers, filterServers, serverAddresses, serverGroupTree} from './inventory';
 import NewServer from './NewServer';
 import GroupManager from './GroupManager';
+import ExpiryDate from './ExpiryDate';
 import {canCreateGroup, serverGroupOptions, serverGroupPath} from './serverGroups';
 import styles from './index.module.less';
 
@@ -225,7 +226,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const canConfigurePanel = !!monitorPanel && access.canManage('panel', monitorPanel.id, 'baota.panel.edit');
   const [association, setAssociation] = useState(null);
   const [matching, setMatching] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [syncingHostId, setSyncingHostId] = useState(null);
   const syncInProgress = useRef(false);
   const [syncingPanelId, setSyncingPanelId] = useState(null);
@@ -256,7 +256,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
   const rows = filterServers(allRows, {
     kind, word, groupKeys: selectedGroup?.ids, targetKey,
   });
-  const exportIds = rows.filter(row => row.host).map(row => row.host.id);
   const details = allRows.find(row => row.sourceKeys.includes(detailsKey));
   const movingRow = allRows.find(row => row.key === moveServerKey);
   const moveOptions = movingRow ? serverGroupOptions({host: hostGroups, panel: panelTree},
@@ -387,19 +386,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
     }
   }
 
-  async function exportHosts() {
-    if (exporting || !exportIds.length) return;
-    setExporting(true);
-    try {
-      const response = await http.post('/api/host/export/', {ids: exportIds}, {responseType: 'blob', timeout: 60000});
-      blobToExcel(response.data, humanDate() + '_SSH主机列表.xlsx');
-    } catch (_) {
-      // The shared HTTP client displays export errors.
-    } finally {
-      setExporting(false);
-    }
-  }
-
   async function matchExisting() {
     if (!canLink || matching) return;
     setMatching(true);
@@ -505,8 +491,6 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
         {access.quota && <span>{quotaText(access.quota)}</span>}
         {(canAddHost || canAddPanel) && <Button type="primary" icon={<PlusOutlined/>}
           disabled={loading} onClick={() => setNewServer(true)}>新增服务器</Button>}
-        {canHosts && access.has('host.host.export') && <Button icon={<ExportOutlined/>} title="导出当前筛选结果中的 SSH 主机"
-          disabled={!exportIds.length || loading} loading={exporting} onClick={exportHosts}>导出 SSH</Button>}
         <Select aria-label="接入方式" style={{width: 144}} value={kind} options={types}
           onChange={value => {setKind(value); setPage(1);}}/>
         {canLink && <Button disabled={loading || awaitingLinks || !!failures.length || panelMonitor.loadError}
@@ -534,6 +518,7 @@ const Inventory = observer(function Inventory({hosts, panels, hostGroups, panelG
             details.groupKeys.includes(branch.kind + ':' + branch.id))).map(item => item.path.join(' / ')).join('、') || '未分组'}</span>
           {moveButton(details)}
         </Space>
+        {access.has('ops.expiry.view') && <ExpiryDate key={details.key} assetKey={details.key}/>}
         <ServerMonitorControl key={details.key} row={details} access={access}
           unavailable={unavailable} onMissingPanelAPI={setMonitorPanelId}/>
         {details.host && <Card size="small" title="SSH">
